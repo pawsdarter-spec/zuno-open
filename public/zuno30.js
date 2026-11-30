@@ -130,9 +130,10 @@ const KIND_INFO = {
   decoration: { label: 'Decorations', one: 'decoration', icon: '👑' },
   effect: { label: 'Profile Effects', one: 'profile effect', icon: '✨' },
   banner: { label: 'Name Banners', one: 'name banner', icon: '🏷️' },
+  frame: { label: 'Profile Frames', one: 'profile frame', icon: '🖼️' },
 };
 let comTab = 'decoration', comSort = 'popular', comQ = '';
-const wearing = kind => ({ decoration: state.me.communityDeco?.id, effect: state.me.communityEffect?.id, banner: state.me.nameBanner?.id || (state.me.nameBanner?.preset ? 'preset:' + state.me.nameBanner.preset : null) })[kind] || null;
+const wearing = kind => ({ decoration: state.me.communityDeco?.id, effect: state.me.communityEffect?.id, frame: state.me.communityFrame?.id, banner: state.me.nameBanner?.id || (state.me.nameBanner?.preset ? 'preset:' + state.me.nameBanner.preset : null) })[kind] || null;
 async function wear(kind, id) {
   try {
     const { me } = await api('PATCH', '/api/me/wear', { kind, id });
@@ -141,6 +142,7 @@ async function wear(kind, id) {
     if (!me.communityDeco) delete state.me.communityDeco;
     if (!me.communityEffect) delete state.me.communityEffect;
     if (!me.nameBanner) delete state.me.nameBanner;
+    if (!me.communityFrame) delete state.me.communityFrame;
     renderUserPanel?.(); renderDMList?.(); if (state.view.type === 'channel') renderMemberList?.();
     toast(id ? `Wearing it ✨` : 'Taken off');
     return true;
@@ -148,11 +150,12 @@ async function wear(kind, id) {
 }
 function previewFor(c, me = state.me) {
   if (c.kind === 'decoration') return `<div class="cm-prev cm-deco">${avatar({ ...me, communityDeco: { url: c.url, animated: false } }, 88)}</div>`;
+  if (c.kind === 'frame') return `<div class="cm-prev cm-frame">${typeof frameThumb65 === 'function' ? frameThumb65({ ...me, profileFrame: null, frameSpec: null, communityFrame: { id: c.id, url: c.url } }, { w: 96 }) : `<img src="${esc(c.url)}" alt="">`}</div>`;
   if (c.kind === 'effect') return `<div class="cm-prev cm-fx"><div class="cm-fx-card"><div class="cm-fx-banner" style="background:${esc(me.bannerColor || '#0aa896')}"></div>${avatar(me, 34)}<i></i><i></i></div><img src="${esc(c.url)}" alt=""></div>`;
   return `<div class="cm-prev cm-nb">${nbHtml({ ...me, nameBanner: c.preset ? { preset: c.preset } : { url: c.url } })}</div>`;
 }
 async function renderCommunity(body) {
-  const tabs = [['decoration', 'Frames'], ['effect', 'Effects'], ['banner', 'Name Banners']];
+  const tabs = [['decoration', 'Decorations'], ['frame', 'Profile Frames'], ['effect', 'Effects'], ['banner', 'Name Banners']];
   body.innerHTML = `<div class="cm-page" data-keep>
     <div class="cl-hero">
       <div class="cl-rack" aria-hidden="true">${closetRack()}</div>
@@ -228,12 +231,14 @@ function closetRack(me = state.me) {
 const MAKE_RULES = {
   decoration: { size: '512×512 (square)', tips: ['Square, 512×512 works best. PNG, WebP or GIF with a see-through background.', 'The teal circle shows where the profile picture sits. Draw around it, over it, or both: anything you leave see-through shows the picture.', 'Make sure it still looks good small: it shows next to names in chat too.'], template: '/templates/zuno-frame-kit-512.png' },
   effect: { size: '600×900 (portrait)', tips: ['600×900 works best (any size from 300×300, about as tall as a profile). PNG, WebP or GIF with a see-through background.', 'It plays over the whole profile. Leave parts see-through, or fade them out, so the name and About Me stay readable.', 'Animated GIFs or WebPs play on a loop. Keep it gentle: nothing flashing.'], template: '/templates/zuno-effect-kit-600x900.png' },
+  frame: { size: '800×1100 (portrait)', tips: ['800×1100. PNG, WebP or GIF with a see-through middle.', 'The dashed box is the profile card. It sits 160 px in from every side, so you have a wide band all around it to draw in. Keep the middle see-through.', 'The four corners (inside the pink lines, 280 px) stay exactly as you draw them; the parts between them stretch to fit every card, so put the big pieces in the corners.'], template: '/templates/zuno-profile-frame-kit-800x1100.png' },
   banner: { size: '600×100 (long and thin)', tips: ['600×100 works best (3 to 9 times wider than tall). PNG, WebP or GIF.', 'It sits behind your name in DMs and member lists. The left third is behind the picture and name, so keep it calm there; put detail on the right.', 'Keep it dark or soft enough that a white name stays easy to read.'], template: '/templates/zuno-banner-kit-600x100.png' },
 };
 let makeKind = 'decoration';
 const MAKE_ART = {
   decoration: '<svg viewBox="0 0 40 40"><circle cx="20" cy="22" r="11" fill="currentColor" opacity=".25"/><path d="M11 12l3-7 4 5 2-6 2 6 4-5 3 7z" fill="currentColor"/><circle cx="20" cy="22" r="14.5" fill="none" stroke="currentColor" stroke-width="2.4" stroke-dasharray="3 3"/></svg>',
   effect: '<svg viewBox="0 0 40 40"><rect x="9" y="5" width="22" height="30" rx="4" fill="none" stroke="currentColor" stroke-width="2.4"/><path d="M15 12l1.2 2.8L19 16l-2.8 1.2L15 20l-1.2-2.8L11 16l2.8-1.2zM26 22l.9 2.1 2.1.9-2.1.9-.9 2.1-.9-2.1-2.1-.9 2.1-.9z" fill="currentColor"/></svg>',
+  frame: '<svg viewBox="0 0 40 40"><rect x="10" y="7" width="20" height="26" rx="3" fill="currentColor" opacity=".25"/><rect x="7" y="4" width="26" height="32" rx="5" fill="none" stroke="currentColor" stroke-width="2.4"/><circle cx="7" cy="4" r="3.2" fill="currentColor"/><circle cx="33" cy="36" r="3.2" fill="currentColor"/></svg>',
   banner: '<svg viewBox="0 0 40 40"><rect x="3" y="13" width="34" height="14" rx="5" fill="currentColor" opacity=".25"/><circle cx="10" cy="20" r="4" fill="currentColor"/><rect x="16" y="18" width="12" height="4" rx="2" fill="currentColor"/></svg>',
 };
 function drawMake(box) {
@@ -241,11 +246,11 @@ function drawMake(box) {
   box.innerHTML = `<div class="mk">
     <ol class="mk-steps">
       <li class="mk-step"><div class="mk-num">1</div><div class="mk-in"><h4>What are you making?</h4>
-        <div class="mk-kinds">${Object.entries(KIND_INFO).map(([k, v]) => `<button type="button" class="mk-kind${makeKind === k ? ' on' : ''}" data-mk="${k}"><span class="mk-art">${MAKE_ART[k]}</span><b>${k === 'decoration' ? 'Frame' : v.one[0].toUpperCase() + v.one.slice(1)}</b><small>${esc(MAKE_RULES[k].size)}</small></button>`).join('')}</div></div></li>
+        <div class="mk-kinds">${Object.entries(KIND_INFO).map(([k, v]) => `<button type="button" class="mk-kind${makeKind === k ? ' on' : ''}" data-mk="${k}"><span class="mk-art">${MAKE_ART[k]}</span><b>${v.one[0].toUpperCase() + v.one.slice(1)}</b><small>${esc(MAKE_RULES[k].size)}</small></button>`).join('')}</div></div></li>
       <li class="mk-step"><div class="mk-num">2</div><div class="mk-in"><h4>Grab the kit</h4>
         <div class="mk-kit"><img src="${r.template}" alt="The ${esc(one)} template" class="mk-kit-img mk-kit-${makeKind}">
           <div><ul class="mk-tips">${r.tips.map(t => `<li>${t}</li>`).join('')}</ul><a class="btn btn-grey btn-sm" href="${r.template}" download>⬇ Download the PNG kit</a>
-          <p class="muted small">Draw on a new layer above it, then hide the kit before you save. ${makeKind === 'decoration' ? 'A GIF or animated WebP moves (in chat it moves when someone points at it).' : makeKind === 'effect' ? 'A GIF or animated WebP plays on a loop.' : 'A GIF or animated WebP moves.'}</p></div></div></div></li>
+          <p class="muted small">Draw on a new layer above it, then hide the kit before you save. ${makeKind === 'decoration' ? 'A GIF or animated WebP moves (in chat it moves when someone points at it).' : makeKind === 'effect' ? 'A GIF or animated WebP plays on a loop.' : 'A GIF or animated WebP moves.'}</p>${makeKind === 'frame' && typeof openFrameMaker65 === 'function' ? '<button type="button" class="btn btn-primary btn-sm" data-fm65>✦ Or design one in the Frame Maker</button>' : ''}</div></div></div></li>
       <li class="mk-step"><div class="mk-num">3</div><div class="mk-in"><h4>Try it on</h4>
         <div class="cm-drop" id="cm-drop"><div class="cm-drop-prev" id="cm-prev"><span class="mk-drop-hint"><b>Drop your ${esc(one)} here</b><small>or click to pick a PNG, WebP or GIF</small></span></div><input type="file" id="cm-file" accept="image/png,image/webp,image/gif" hidden></div></div></li>
       <li class="mk-step"><div class="mk-num">4</div><div class="mk-in"><h4>Name it and send it in</h4>
@@ -262,6 +267,7 @@ function drawMake(box) {
     <aside class="mk-perk"><span>🎨</span><div><b>Become an Artist</b><p>Your first approved piece earns the Artist badge, room for 6 in review at once, a wear count on each one, and a Creations shelf on your profile.</p></div></aside>
   </div>`;
   $$('[data-mk]', box).forEach(b => b.addEventListener('click', () => { makeKind = b.dataset.mk; drawMake(box); }));
+  $('[data-fm65]', box)?.addEventListener('click', () => openFrameMaker65());
   let file = null, url = null;
   const sync = () => { $('#cm-send', box).disabled = !(file && $('#cm-own', box).checked && $('#cm-name', box).value.trim().length >= 2); };
   const show = () => {
@@ -269,7 +275,8 @@ function drawMake(box) {
     if (!file) return;
     if (url) URL.revokeObjectURL(url);
     url = URL.createObjectURL(file);
-    prev.innerHTML = makeKind === 'decoration' ? `<div class="cm-try">${avatar({ ...state.me, communityDeco: { url, animated: false } }, 132)}</div>`
+    prev.innerHTML = makeKind === 'frame' ? `<div class="cm-try-frame">${frameThumb65({ ...state.me, profileFrame: null, frameSpec: null, communityFrame: { url } }, { w: 150 })}</div>`
+      : makeKind === 'decoration' ? `<div class="cm-try">${avatar({ ...state.me, communityDeco: { url, animated: false } }, 132)}</div>`
       : makeKind === 'effect' ? `<div class="cm-try-fx"><div class="cm-fx-card big"><div class="cm-fx-banner" style="background:${esc(state.me.bannerColor || '#0aa896')}"></div>${avatar(state.me, 56)}<i></i><i></i><i></i></div><img src="${url}" alt=""></div>`
         : `<div class="cm-try-nb">${nbHtml({ ...state.me, nameBanner: { url } })}</div>`;
     const probe = new Image();
@@ -309,7 +316,7 @@ async function drawMine(box) {
   $('#cm-show', box).addEventListener('change', async e => { try { await api('PATCH', '/api/me/creations-widget', { show: e.target.checked }); toast('Saved'); } catch (err) { toast(err.message, true); } });
   $$('[data-wear]', box).forEach(b => b.addEventListener('click', async () => { if (await wear(b.dataset.kind, wearing(b.dataset.kind) === b.dataset.wear ? null : b.dataset.wear)) drawMine(box); }));
   $$('[data-del]', box).forEach(b => b.addEventListener('click', async () => {
-    if (!confirm('Delete this creation? Anyone wearing it will lose it.')) return;
+    if (!(await confirmOver('Delete this creation?', 'Anyone wearing it will lose it.', 'Delete'))) return;
     try { await api('DELETE', `/api/creations/${b.dataset.del}`); drawMine(box); } catch (e) { toast(e.message, true); }
   }));
 }
@@ -364,7 +371,7 @@ openProfile = async function (id, ...rest) {
   if (!d.creations.length || !card.isConnected) return r;
   const sec = document.createElement('div');
   sec.className = 'pf-creations';
-  sec.innerHTML = `<h4>Creations <span class="muted small">${d.creations.length}</span></h4><div class="pfc-grid">${d.creations.map(c => `<button type="button" class="pfc" data-try="${esc(c.id)}" title="${esc(c.name)} · try it on">${c.kind === 'decoration' ? `<img src="${esc(c.url)}" alt="">` : c.kind === 'effect' ? `<span class="pfc-fx"><img src="${esc(c.url)}" alt=""></span>` : `<span class="pfc-nb" style="background-image:url('${esc(c.url)}')"></span>`}<small>${esc(c.name)}</small></button>`).join('')}</div>`;
+  sec.innerHTML = `<h4>Creations <span class="muted small">${d.creations.length}</span></h4><div class="pfc-grid">${d.creations.map(c => `<button type="button" class="pfc" data-try="${esc(c.id)}" title="${esc(c.name)} · try it on">${c.kind === 'decoration' ? `<img src="${esc(c.url)}" alt="">` : c.kind === 'frame' && typeof frameThumb65 === 'function' ? `<span class="pfc-frame">${frameThumb65({ ...u, profileFrame: null, frameSpec: null, communityFrame: { url: c.url } }, { w: 52 })}</span>` : c.kind === 'effect' ? `<span class="pfc-fx"><img src="${esc(c.url)}" alt=""></span>` : `<span class="pfc-nb" style="background-image:url('${esc(c.url)}')"></span>`}<small>${esc(c.name)}</small></button>`).join('')}</div>`;
   const body = $('.pc-body', card);
   const anchor = $('.pf-crow', body) || $('.pc-roles', body)?.previousElementSibling || $('h4', body);
   anchor ? anchor.before(sec) : body?.appendChild(sec);
@@ -558,19 +565,22 @@ showSettingsSection = function (section, ...a) {
 const savedFlair = (() => { try { return new Set(JSON.parse(localStorage.getItem('zuno_flair_saved') || '[]')); } catch { return new Set(); } })();
 const keepSaved = () => { try { localStorage.setItem('zuno_flair_saved', JSON.stringify([...savedFlair])); } catch {} };
 const FLAIR = {
-  decoration: { title: 'Avatar decoration', pick: 'Change avatar decoration', make: 'Make a frame' },
+  decoration: { title: 'Avatar decoration', pick: 'Change avatar decoration', make: 'Make a decoration' },
   effect: { title: 'Profile effect', pick: 'Change profile effect', make: 'Make an effect' },
   banner: { title: 'Name banner', pick: 'Change name banner', make: 'Make a banner' },
+  frame: { title: 'Profile frame', pick: 'Change profile frame', make: 'Design a frame' },
 };
 // What you have on now, as a picker id: "z:<key>" (Zuno's own), "c:<id>" (Community), "p:<preset>" or "".
 function currentFlair(kind, me = state.me) {
   if (kind === 'decoration') return me.communityDeco ? 'c:' + me.communityDeco.id : me.decoration ? 'z:' + me.decoration : '';
   if (kind === 'effect') return me.communityEffect ? 'c:' + me.communityEffect.id : me.profileEffect ? 'z:' + me.profileEffect : '';
+  if (kind === 'frame') return typeof frameNow65 === 'function' ? frameNow65(me) : '';
   return me.nameBanner?.preset ? 'p:' + me.nameBanner.preset : me.nameBanner ? 'c:' + me.nameBanner.id : '';
 }
 function flairName(kind, me = state.me) {
   if (kind === 'decoration') return me.communityDeco?.name || DECORATIONS[me.decoration]?.name || 'None';
   if (kind === 'effect') return me.communityEffect?.name || EFFECTS[me.profileEffect]?.name || 'None';
+  if (kind === 'frame') return typeof frameName65 === 'function' ? frameName65(me) : 'None';
   return me.nameBanner?.preset ? NB_PRESETS[me.nameBanner.preset] : me.nameBanner ? 'Community banner' : 'None';
 }
 // "me" wearing a picker option, for previews.
@@ -579,9 +589,11 @@ function wearingAs(kind, opt, me = state.me) {
   if (kind === 'decoration') { u.decoration = opt?.z || null; u.communityDeco = opt?.c ? { url: opt.c.url, animated: false } : null; }
   if (kind === 'effect') { u.profileEffect = opt?.z || null; u.communityEffect = opt?.c ? { url: opt.c.url } : null; }
   if (kind === 'banner') u.nameBanner = opt?.p ? { preset: opt.p } : opt?.c ? { url: opt.c.url } : null;
+  if (kind === 'frame') { u.profileFrame = opt?.z || null; u.frameSpec = opt?.m || null; u.communityFrame = opt?.c ? { id: opt.c.id, url: opt.c.url } : null; }
   return u;
 }
 function rowThumb(kind, me = state.me) {
+  if (kind === 'frame') return `<span class="fr-thumb fr-frame">${typeof frameThumb65 === 'function' ? frameThumb65(me, { w: 30 }) : ''}</span>`;
   if (kind === 'decoration') return `<span class="fr-thumb">${avatar(me, 34)}</span>`;
   if (kind === 'effect') return `<span class="fr-thumb fr-fx">${me.communityEffect ? `<img src="${esc(me.communityEffect.url)}" alt="">` : (me.profileEffect && profileEffectHtml(me.profileEffect)) || '<span class="fr-none">✦</span>'}</span>`;
   const a = nameBannerAttrs(me);
@@ -592,7 +604,7 @@ function flairRows() {
 }
 flairProfileFields = function () {
   return `<div class="pf-fresh cl-fresh"><div class="cl-rack sm" aria-hidden="true">${closetRack()}</div>
-      <div><b>Raid the Closet</b><span>Frames, effects and name banners made by people on Zuno. Try anything on, it's all free.</span></div>
+      <div><b>Raid the Closet</b><span>Decorations, profile frames, effects and name banners made by people on Zuno. Try anything on, it's all free.</span></div>
       <button type="button" class="btn btn-primary btn-sm" data-open-community>Open the Closet</button></div>
     <div class="field fr-field">Wearing<span class="hint" style="display:block;margin-top:2px">Pick one to change it. Changes save right away.</span>${flairRows()}</div>
     <div class="field">Server Tag <span class="hint">(shows next to your name everywhere)</span><div id="tag-pick"></div></div>
@@ -619,6 +631,9 @@ async function openFlairPicker(kind) {
   let src = 'zuno', filter = 'all', q = '', pick = currentFlair(kind), community = null;
   const zunoOpts = () => kind === 'decoration' ? [{ id: '', name: 'None' }, ...Object.entries(DECORATIONS).filter(([k, v]) => flairShown(k, v)).map(([k, v]) => ({ id: 'z:' + k, z: k, name: v.name, moving: /class="dk-/.test(v.svg), ltd: !!v.season }))]
     : kind === 'effect' ? [{ id: '', name: 'None' }, ...Object.entries(EFFECTS).filter(([k, v]) => flairShown(k, v)).map(([k, v]) => ({ id: 'z:' + k, z: k, name: v.name, moving: true, ltd: !!v.season }))]
+      : kind === 'frame' ? [{ id: '', name: 'None' }, ...(state.me.frameSpec ? [{ id: 'm:mine', m: state.me.frameSpec, name: 'Your design', moving: (state.me.frameSpec.fx || 'none') !== 'none' }] : []),
+        ...Object.entries(FRAME_PRESETS65).map(([k, n]) => ({ id: 'z:' + k, z: k, name: n, moving: false })),
+        ...Object.keys(FT65).map(k => ({ id: 't:' + k, m: defaultSpec65(k), name: FT65[k].name, moving: false }))]
       : [{ id: '', name: 'None' }, ...Object.entries(NB_PRESETS).map(([k, n]) => ({ id: 'p:' + k, p: k, name: n, moving: false }))];
   // Opens over Settings (the usual dialog would close Settings first).
   const ov = document.createElement('div');
@@ -640,7 +655,7 @@ async function openFlairPicker(kind) {
   const all = () => (src === 'zuno' ? zunoOpts() : [{ id: '', name: 'None' }, ...(community || []).map(c => ({ id: 'c:' + c.id, c, name: c.name, moving: !!c.animated, by: c.creator?.displayName }))]);
   const tile = o => {
     const u = wearingAs(kind, o);
-    const art = kind === 'decoration' ? avatar(u, 58) : kind === 'effect' ? `<span class="fp-fx">${o.c ? `<img src="${esc(o.c.url)}" alt="">` : o.z ? profileEffectHtml(o.z) : ''}<i class="fp-fx-av">${avatar(state.me, 26)}</i></span>` : nbHtml(u, state.me.displayName);
+    const art = kind === 'frame' ? frameThumb65(u, { w: 58 }) : kind === 'decoration' ? avatar(u, 58) : kind === 'effect' ? `<span class="fp-fx">${o.c ? `<img src="${esc(o.c.url)}" alt="">` : o.z ? profileEffectHtml(o.z) : ''}<i class="fp-fx-av">${avatar(state.me, 26)}</i></span>` : nbHtml(u, state.me.displayName);
     const key = kind + ':' + o.id;
     return `<div class="fp-tile${pick === o.id ? ' on' : ''}" data-opt="${esc(o.id)}" role="button" tabindex="0">${o.id ? `<button class="fp-star${savedFlair.has(key) ? ' on' : ''}" data-star="${esc(key)}" aria-label="Save">${savedFlair.has(key) ? '★' : '☆'}</button>` : ''}${o.ltd ? '<span class="ltd-tag">Limited</span>' : ''}
       <span class="fp-art">${o.id ? art : '<span class="fp-none">✕</span>'}</span><b>${esc(o.name)}</b>${o.by ? `<small>by ${esc(o.by)}</small>` : ''}</div>`;
@@ -672,8 +687,8 @@ async function openFlairPicker(kind) {
   const drawPrev = () => {
     const o = optFor(pick), u = wearingAs(kind, o);
     const name = esc(state.me.displayName);
-    prev.innerHTML = kind === 'effect'
-      ? `<div class="fp-card">${profileCard(u, { size: 64 })}</div>`
+    prev.innerHTML = kind === 'effect' || kind === 'frame'
+      ? `<div class="fp-card${kind === 'frame' ? ' fp-card-frame' : ''}">${profileCard(u, { size: 64 })}</div>`
       : `<div class="fp-big">${kind === 'decoration' ? avatar(u, 112) : nbHtml(u, state.me.displayName)}</div>
         <div class="fp-in"><span class="fp-lbl">In chat</span><div class="fp-msg">${avatar(u, 36)}<div><b>${name}</b> <small>Today at 12:00</small><p>Look at my new ${kind === 'decoration' ? 'decoration' : 'name banner'}!</p></div></div>
           <span class="fp-lbl">In the member list</span>${nbHtml(u, state.me.displayName)}</div>`;
@@ -695,14 +710,15 @@ async function openFlairPicker(kind) {
   $('.fp-q', ov).addEventListener('input', e => { q = e.target.value.trim().toLowerCase(); drawGrid(); });
   $('[data-a=x]', ov).addEventListener('click', close);
   $('[data-a=cancel]', ov).addEventListener('click', close);
-  $('[data-a=make]', ov).addEventListener('click', () => { close(); makeKind = kind; comTab = 'make'; showSettingsSection('community'); });
+  $('[data-a=make]', ov).addEventListener('click', () => { close(); if (kind === 'frame' && typeof openFrameMaker65 === 'function') return openFrameMaker65(); makeKind = kind; comTab = 'make'; if ($('.settings-nav')) showSettingsSection('community'); else openCommunity('make'); });
   $('[data-a=apply]', ov).addEventListener('click', async () => {
     const btn = $('[data-a=apply]', ov);
     btn.disabled = true; btn.textContent = 'Saving…';
     try {
       const o = optFor(pick);
       const field = kind === 'decoration' ? 'decoration' : 'profileEffect';
-      if (kind === 'banner') { if (!(await wear('banner', o.p ? 'preset:' + o.p : o.c ? o.c.id : null))) throw new Error(''); }
+      if (kind === 'frame') { if (!(await setFrame65(o.c ? { community: o.c.id } : o.m ? { spec: o.m } : o.z ? { preset: o.z } : null))) throw new Error(''); }
+      else if (kind === 'banner') { if (!(await wear('banner', o.p ? 'preset:' + o.p : o.c ? o.c.id : null))) throw new Error(''); }
       else if (o.c) { if (!(await wear(kind, o.c.id))) throw new Error(''); }
       else {
         if (kind === 'decoration' ? state.me.communityDeco : state.me.communityEffect) await wear(kind, null);

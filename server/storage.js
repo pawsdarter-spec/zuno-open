@@ -11,7 +11,10 @@ const env = () => ({
   key: process.env.S3_ACCESS_KEY_ID || '', secret: process.env.S3_SECRET_ACCESS_KEY || '', region: process.env.S3_REGION || 'auto',
   publicUrl: (process.env.S3_PUBLIC_URL || '').replace(/\/+$/, ''),
 });
-const enabled = () => { const e = env(); return !!(e.endpoint && e.bucket && e.key && e.secret); };
+// (0.65) On the real host the bucket address must be https, so keys and signed links never travel in the clear.
+const isLive = () => !!process.env.RENDER_SERVICE_ID;
+const enabled = () => { const e = env(); return !!(e.endpoint && e.bucket && e.key && e.secret) && (!isLive() || /^https:\/\//i.test(e.endpoint)); };
+if (isLive() && process.env.S3_ENDPOINT && !/^https:\/\//i.test(process.env.S3_ENDPOINT)) console.warn('Storage: S3_ENDPOINT must start with https:// here, so cloud storage is off.');
 
 const hmac = (key, s) => crypto.createHmac('sha256', key).update(s).digest();
 const hash = s => crypto.createHash('sha256').update(s).digest('hex');
@@ -50,13 +53,16 @@ function presignWith({ key, secret, region }, host, pathName, amzDate, expires, 
   const kSigning = hmac(hmac(hmac(hmac('AWS4' + secret, day), region), 's3'), 'aws4_request');
   return `${query}&X-Amz-Signature=${crypto.createHmac('sha256', kSigning).update(toSign).digest('hex')}`;
 }
-function presignedUrl(name, extra = {}) {
+// Public pictures: signed as of midnight (UTC) and good for two days, one stable link per file per day.
+// (0.65) Private files (chat attachments): signed as of the start of the hour and good for two hours,
+// so a link someone keeps after losing access stops working within two hours, not two days.
+function presignedUrl(name, extra = {}, { short = false } = {}) {
   const e = env();
   const u = new URL(e.endpoint);
   const pathName = `/${enc(e.bucket)}/uploads/${enc(name)}`;
-  // Signed as of midnight (UTC) and good for two days: one stable link per file per day.
-  const amzDate = new Date().toISOString().slice(0, 10).replace(/-/g, '') + 'T000000Z';
-  return `${u.protocol}//${u.host}${pathName}?${presignWith(e, u.host, pathName, amzDate, 172800, extra)}`;
+  const iso = new Date().toISOString();
+  const amzDate = short ? iso.slice(0, 13).replace(/-/g, '') + '0000Z' : iso.slice(0, 10).replace(/-/g, '') + 'T000000Z';
+  return `${u.protocol}//${u.host}${pathName}?${presignWith(e, u.host, pathName, amzDate, short ? 7200 : 172800, extra)}`;
 }
 function request(method, objectKey, { body = null, headers = {}, query = {}, timeout = 30000 } = {}) {
   return new Promise((resolve, reject) => {

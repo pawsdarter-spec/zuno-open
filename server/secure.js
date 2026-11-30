@@ -10,27 +10,38 @@ module.exports = function secure(z) {
 
   // ======================= passkeys =======================
   // A tiny CBOR reader: enough for what authenticators send.
+  // (0.65) Strict limits: a passkey answer can't claim more items or bytes than it actually has,
+  // can't nest deeply, and can't be big. Before this, a made-up length like 4 billion made the
+  // server try to build that many items and run out of memory.
+  const CBOR_MAX_BYTES = 8192, CBOR_MAX_DEPTH = 8, CBOR_MAX_ITEMS = 512;
   function cbor(buf, start = 0) {
-    let p = start;
-    const read = () => {
+    if (!Buffer.isBuffer(buf) || buf.length > CBOR_MAX_BYTES || start < 0 || start > buf.length) throw new Error('cbor: bad input');
+    let p = start, items = 0;
+    const need = n => { if (!(n >= 0) || p + n > buf.length) throw new Error('cbor: truncated'); };
+    const read = depth => {
+      if (depth > CBOR_MAX_DEPTH) throw new Error('cbor: too deep');
+      if (++items > CBOR_MAX_ITEMS) throw new Error('cbor: too many items');
+      need(1);
       const ib = buf[p++], mt = ib >> 5, ai = ib & 31;
       let len = ai;
-      if (ai === 24) len = buf[p++];
-      else if (ai === 25) { len = buf.readUInt16BE(p); p += 2; }
-      else if (ai === 26) { len = buf.readUInt32BE(p); p += 4; }
-      else if (ai === 27) { len = Number(buf.readBigUInt64BE(p)); p += 8; }
+      if (ai === 24) { need(1); len = buf[p++]; }
+      else if (ai === 25) { need(2); len = buf.readUInt16BE(p); p += 2; }
+      else if (ai === 26) { need(4); len = buf.readUInt32BE(p); p += 4; }
+      else if (ai === 27) { need(8); const big = buf.readBigUInt64BE(p); p += 8; if (big > BigInt(Number.MAX_SAFE_INTEGER)) throw new Error('cbor: too big'); len = Number(big); }
+      else if (ai > 27 && mt !== 7) throw new Error('cbor: unsupported');
       switch (mt) {
         case 0: return len;
         case 1: return -1 - len;
-        case 2: { const v = buf.subarray(p, p + len); p += len; return v; }
-        case 3: { const v = buf.toString('utf8', p, p + len); p += len; return v; }
-        case 4: { const a = []; for (let i = 0; i < len; i++) a.push(read()); return a; }
-        case 5: { const m = new Map(); for (let i = 0; i < len; i++) { const k = read(); m.set(k, read()); } return m; }
-        case 6: return read();
+        case 2: { need(len); const v = buf.subarray(p, p + len); p += len; return v; }
+        case 3: { need(len); const v = buf.toString('utf8', p, p + len); p += len; return v; }
+        // Every item takes at least one byte, so a count bigger than what's left is a lie.
+        case 4: { if (len > buf.length - p) throw new Error('cbor: bad length'); const a = []; for (let i = 0; i < len; i++) a.push(read(depth + 1)); return a; }
+        case 5: { if (len * 2 > buf.length - p) throw new Error('cbor: bad length'); const m = new Map(); for (let i = 0; i < len; i++) { const k = read(depth + 1); m.set(k, read(depth + 1)); } return m; }
+        case 6: return read(depth + 1);
         default: return ai === 20 ? false : ai === 21 ? true : null;
       }
     };
-    const value = read();
+    const value = read(0);
     return { value, end: p };
   }
   // COSE public key -> a PEM Node can verify with.
@@ -42,13 +53,18 @@ module.exports = function secure(z) {
     else fail(400, "That passkey uses a kind of key Zuno doesn't support yet.");
     return { pem: crypto.createPublicKey({ key: jwk, format: 'jwk' }).export({ type: 'spki', format: 'pem' }), kty: jwk.kty };
   }
-  function parseAuthData(ad) {
-    if (ad.length < 37) fail(400, 'That passkey answer was incomplete.');
+  function parseAuthData(ad, { attested = true } = {}) {
+    if (!Buffer.isBuffer(ad) || ad.length < 37) fail(400, 'That passkey answer was incomplete.');
+    if (ad.length > CBOR_MAX_BYTES) fail(400, 'That passkey answer was too big.');
     const out = { rpIdHash: ad.subarray(0, 32), flags: ad[32], counter: ad.readUInt32BE(33) };
-    if (out.flags & 0x40) { // attested credential data
+    // Logging in never carries a new key, so only adding a passkey reads one (the part that needs CBOR).
+    if ((out.flags & 0x40) && attested) { // attested credential data
+      if (ad.length < 55) fail(400, 'That passkey answer was incomplete.');
       const idLen = ad.readUInt16BE(53);
+      if (idLen < 1 || idLen > 1023 || 55 + idLen >= ad.length) fail(400, 'That passkey answer was incomplete.');
       out.credId = ad.subarray(55, 55 + idLen);
-      out.cose = cbor(ad, 55 + idLen).value;
+      try { out.cose = cbor(ad, 55 + idLen).value; } catch { fail(400, 'That passkey answer was unreadable.'); }
+      if (!(out.cose instanceof Map)) fail(400, 'That passkey answer was unreadable.');
     }
     return out;
   }
@@ -94,7 +110,9 @@ module.exports = function secure(z) {
     const ch = checkClientData(req, body.clientDataJSON, 'create');
     if (ch.uid !== me.id) fail(400, 'Try adding the passkey again.');
     let att;
+    if (String(body.attestationObject || '').length > 12000) fail(400, 'That passkey answer was too big.');
     try { att = cbor(unb64u(body.attestationObject)).value; } catch { fail(400, 'That passkey answer was unreadable.'); }
+    if (!(att instanceof Map)) fail(400, 'That passkey answer was unreadable.');
     const ad = parseAuthData(att.get('authData'));
     if (!ad.rpIdHash.equals(sha256(Buffer.from(rpIdOf(req))))) fail(400, 'That passkey is for a different website.');
     if (!(ad.flags & 0x01)) fail(400, 'The passkey needs you to confirm it is you.');
@@ -133,8 +151,9 @@ module.exports = function secure(z) {
     const user = Object.values(data.users).find(u => (u.passkeys || []).some(k => k.id === id));
     const k = user?.passkeys.find(x => x.id === id);
     if (!k) fail(401, "Zuno doesn't know that passkey. It may have been removed. Log in with your password instead.");
+    if (String(body.authenticatorData || '').length > 12000) fail(400, 'That passkey answer was too big.');
     const authData = unb64u(body.authenticatorData);
-    const ad = parseAuthData(authData);
+    const ad = parseAuthData(authData, { attested: false });
     if (!ad.rpIdHash.equals(sha256(Buffer.from(rpIdOf(req))))) fail(401, 'That passkey is for a different website.');
     if (!(ad.flags & 0x01)) fail(401, 'The passkey needs you to confirm it is you.');
     const signed = Buffer.concat([authData, sha256(unb64u(body.clientDataJSON))]);

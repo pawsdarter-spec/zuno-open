@@ -6,6 +6,15 @@ const path = require('path');
 const os = require('os');
 const crypto = require('crypto');
 const zlib = require('zlib');
+// (0.65) Test and set-up switches never work on the real host (Render sets RENDER_SERVICE_ID; the
+// tests only set RENDER). They're switched off here, before anything reads them, and logged.
+if (process.env.RENDER_SERVICE_ID) {
+  for (const k of ['ZUNO_STAFF_SETUP', 'ZUNO_TEST_ALLOW_BEARER', 'ZUNO_TRUST_XFF']) {
+    if (process.env[k]) { console.warn(`Config: ${k} is set on the live server, so it was ignored. Remove it in Render.`); delete process.env[k]; }
+  }
+  if (process.env.ZUNO_CF_ONLY === '0') console.warn('Config: ZUNO_CF_ONLY=0 turns the origin gate off.');
+  if (!process.env.ZUNO_EDGE_SECRET) console.warn('Config: ZUNO_EDGE_SECRET is not set yet, so requests that skip the Cloudflare zone still reach Zuno.');
+}
 const { data, save, flush, DATA_DIR } = require('./db');
 const CONFIG = require('./config'); // the settings most people want to change (server/config.js)
 data.servers ||= {};          // id -> { id, name, ownerId, iconColor, icon, members: [ids], channels: [{ id, name, type }], invite }
@@ -4180,7 +4189,7 @@ const MEDIA = { '.webm': 'video/webm', '.avif': 'image/avif', '.bmp': 'image/bmp
 async function serveFromCloud(req, res, name, extra = {}) {
   if (!storage.enabled()) { res.writeHead(404); return res.end(); }
   // Send the browser straight to the cloud, so the file doesn't count against the server's bandwidth.
-  // Private files get a link that only works for a day or two; public ones can use S3_PUBLIC_URL.
+  // Private files get a link that only works for an hour or two; public ones can use S3_PUBLIC_URL.
   // ?direct=1 passes the file through instead (the app uses it to copy or save a picture, since
   // reading a file from another site needs extra bucket settings).
   const isPrivate = /private/.test(extra['Cache-Control'] || '');
@@ -4190,8 +4199,8 @@ async function serveFromCloud(req, res, name, extra = {}) {
     const to = pub || storage.presignedUrl(name, {
       ...(extra['Content-Type'] ? { 'response-content-type': extra['Content-Type'] } : {}),
       ...(download ? { 'response-content-disposition': extra['Content-Disposition'] } : {}),
-      ...(isPrivate ? { 'response-cache-control': 'private, max-age=86400' } : {}),
-    });
+      ...(isPrivate ? { 'response-cache-control': 'private, max-age=3600' } : {}),
+    }, { short: isPrivate });
     res.writeHead(302, { Location: to, 'Cache-Control': isPrivate ? 'private, max-age=300' : 'public, max-age=3600', 'X-Content-Type-Options': 'nosniff' });
     return res.end();
   }
@@ -4601,6 +4610,7 @@ require('./zuno63')(ctx2);
 require('./zuno63').fixOfficial(ctx2); // one-time (data.officialFix1130)
 require('./zuno64')(ctx2);
 require('./zuno64').publish(ctx2); // one-time (data.siteUpdate64)
+require('./zuno65')(ctx2);
 require('./revert1130')(ctx2); // one-time clean-up after the 30 Nov attack (has a done-flag)
 
 // Zuno's big lookup tables (users, servers, sessions…) don't inherit JavaScript's built-in object,

@@ -261,6 +261,31 @@ step('Security Personnel dashboard, hashed network bans and account enforcement'
   assert.ok(me.me.suspendedUntil > Date.now(), 'automatic enforcement temporarily restricts the account');
 });
 
+step('passkeys: made-up CBOR lengths are refused quickly instead of exhausting memory', async () => {
+  const user = await register('passkey_fuzz');
+  const host = `127.0.0.1:${PORT}`;
+  const crypto = require('crypto');
+  const rpHash = crypto.createHash('sha256').update('127.0.0.1').digest();
+  const bad = [
+    Buffer.from([0x9a, 0xff, 0xff, 0xff, 0xff]), // array of 4 billion items
+    Buffer.from([0xba, 0xff, 0xff, 0xff, 0xff]), // map of 4 billion pairs
+    Buffer.from([0x5a, 0xff, 0xff, 0xff, 0xff, 0x00]), // byte string longer than the input
+    Buffer.alloc(40, 0x81), // deeply nested one-item arrays
+    // authData with a credential and then a lying COSE map
+    (() => Buffer.concat([Buffer.from([0xa1, 0x68]), Buffer.from('authData'), Buffer.from([0x58, 60]), rpHash, Buffer.from([0x41, 0, 0, 0, 1]), Buffer.alloc(16), Buffer.from([0, 1, 7, 0xba, 0xff, 0xff, 0xff, 0xff])]))(),
+  ];
+  for (const att of bad) {
+    const opts = await ok('POST', '/api/me/passkeys/options', { password: 'testing123' }, user.token);
+    const challenge = opts.challenge || opts.publicKey?.challenge;
+    const clientDataJSON = Buffer.from(JSON.stringify({ type: 'webauthn.create', challenge, origin: `http://${host}` })).toString('base64url');
+    const started = Date.now();
+    const { res } = await request('POST', '/api/me/passkeys', { token: user.token, body: { clientDataJSON, attestationObject: att.toString('base64url') } });
+    assert.equal(res.status, 400, 'a malformed passkey answer is refused');
+    assert.ok(Date.now() - started < 1000, 'and refused quickly');
+  }
+  assert.ok((await fetch(BASE + '/healthz')).ok, 'the server is still up');
+});
+
 async function main() {
   server = spawn(process.execPath, [path.join(__dirname, '..', 'server', 'index.js')], {
     env: { ...process.env, PORT: String(PORT), ZUNO_DATA_DIR: DIR, ZUNO_TEST_ALLOW_BEARER: '1', ZUNO_NEW_CHAT_WAIT: '0', STRIPE_SECRET_KEY: '', RESEND_API_KEY: '', ZUNO_STAFF_SETUP: '1', ZUNO_STAFF: 'employee_staff', ZUNO_TRUST_XFF: '1', ZUNO_SIGNUP_NET_MAX: '100000', TURNSTILE_SITE_KEY: '', TURNSTILE_SECRET_KEY: '', ZUNO_REQUIRE_TURNSTILE: '', ANTHROPIC_API_KEY: '', ZUNO_STAFF_DASHBOARD_PASSWORD: 'ZUNO_TEST_STAFF_PASSWORD', ZUNO_SECURITY_DASHBOARD_PASSWORD: 'ZUNO_TEST_STAFF_PASSWORD', ZUNO_SECURITY_PERSONNEL: 'employee_staff', ZUNO_IP_BAN_SECRET: 'test-secret-with-at-least-thirty-two-characters-long' },

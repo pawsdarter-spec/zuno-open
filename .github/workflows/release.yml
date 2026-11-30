@@ -8,22 +8,24 @@ on:
     tags: ['v*']
   workflow_dispatch:
 
-permissions:
-  contents: write
-  id-token: write # lets the workflow prove to heyzuno.uk that the upload comes from here
+# Nothing by default; the one job below gets only what it needs.
+permissions: {}
 
 jobs:
   windows:
     runs-on: windows-latest
+    permissions:
+      contents: write # creates the GitHub release
+      id-token: write # lets the workflow prove to heyzuno.uk that the upload comes from here
     defaults:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
-      - run: npm install
+      - run: npm ci
       - name: Build the installer
         run: |
           set -o pipefail

@@ -16,6 +16,8 @@ module.exports = function (z) {
     decoration: { label: 'decoration', max: 3 * 1048576 },
     effect: { label: 'profile effect', max: 6 * 1048576 },
     banner: { label: 'name banner', max: 2 * 1048576 },
+    // (0.65) A frame around the whole profile card (see the kit: 800×1100, the card sits 160 px in).
+    frame: { label: 'profile frame', max: 4 * 1048576 },
   };
   // Built-in name banners anyone can use (drawn with CSS on the app side).
   const BANNER_PRESETS = ['aurora', 'sunset', 'ocean', 'sakura', 'mint', 'galaxy', 'lava', 'gold'];
@@ -49,6 +51,10 @@ module.exports = function (z) {
       const r = s.w / s.h;
       if (s.w < 300) fail(400, `Name banners need to be at least 300 wide (yours is ${s.w}×${s.h}). 600×100 works best.`);
       if (r < 3 || r > 9) fail(400, `Name banners are long and thin (yours is ${s.w}×${s.h}). 600×100 works best.`);
+    } else if (kind === 'frame') {
+      const r = s.h / s.w;
+      if (s.w < 600 || s.w > 2400) fail(400, `Profile frames need to be 600 to 2400 wide (yours is ${s.w}×${s.h}). 800×1100 works best.`);
+      if (r < 1.33 || r > 1.42) fail(400, `Profile frames have the kit's shape, 8 wide by 11 tall (yours is ${s.w}×${s.h}). 800×1100 works best.`);
     }
   }
 
@@ -62,7 +68,7 @@ module.exports = function (z) {
   function wearCount(id) {
     if (!wears || Date.now() - wearsAt > 60e3) {
       wears = {};
-      for (const u of Object.values(data.users)) for (const k of [u.cdeco, u.ceffect, u.nbanner]) if (k && data.creations[k]) wears[k] = (wears[k] || 0) + 1;
+      for (const u of Object.values(data.users)) for (const k of [u.cdeco, u.ceffect, u.nbanner, u.cframe]) if (k && data.creations[k]) wears[k] = (wears[k] || 0) + 1;
       wearsAt = Date.now();
     }
     return wears[id] || 0;
@@ -74,8 +80,9 @@ module.exports = function (z) {
   // ---------- what everyone sees on you ----------
   hooks.publicUser.push(u => {
     const out = {};
-    const d = data.creations[u.cdeco], e = data.creations[u.ceffect];
+    const d = data.creations[u.cdeco], e = data.creations[u.ceffect], f = data.creations[u.cframe];
     if (live(d)) out.communityDeco = { id: d.id, url: d.url, animated: !!d.animated, name: d.name };
+    out.communityFrame = live(f) ? { id: f.id, url: f.url, animated: !!f.animated, name: f.name } : null;
     if (live(e)) out.communityEffect = { id: e.id, url: e.url, name: e.name };
     if (u.nbanner?.startsWith?.('preset:')) { const p = u.nbanner.slice(7); if (BANNER_PRESETS.includes(p)) out.nameBanner = { preset: p }; }
     else { const b = data.creations[u.nbanner]; if (live(b)) out.nameBanner = { id: b.id, url: b.url, animated: !!b.animated }; }
@@ -106,7 +113,7 @@ module.exports = function (z) {
   route('POST', '/api/creations', async ({ me, query, body }) => {
     if (!human(me)) fail(403, "This account can't send in creations.");
     const kind = query.get('kind');
-    if (!KINDS[kind]) fail(400, 'Pick what you made: a decoration, a profile effect or a name banner.');
+    if (!KINDS[kind]) fail(400, 'Pick what you made: a decoration, a profile effect, a name banner or a profile frame.');
     if (query.get('own') !== '1') fail(400, 'Tick the box to confirm you made this yourself.');
     const name = clean(query.get('name') || '', 32).trim();
     if (name.length < 2) fail(400, 'Give it a name (2 to 32 letters).');
@@ -145,13 +152,13 @@ module.exports = function (z) {
   function takeOff(id) {
     for (const u of Object.values(data.users)) {
       let changed = false;
-      for (const k of ['cdeco', 'ceffect', 'nbanner']) if (u[k] === id) { delete u[k]; changed = true; }
+      for (const k of ['cdeco', 'ceffect', 'nbanner', 'cframe']) if (u[k] === id) { delete u[k]; changed = true; }
       if (changed) z.broadcastUser(u);
     }
     wears = null;
   }
   route('PATCH', '/api/me/wear', async ({ me, body }) => {
-    const slot = { decoration: 'cdeco', effect: 'ceffect', banner: 'nbanner' }[body.kind];
+    const slot = { decoration: 'cdeco', effect: 'ceffect', banner: 'nbanner', frame: 'cframe' }[body.kind];
     if (!slot) fail(400, 'Pick what to wear.');
     const id = body.id ? String(body.id) : null;
     if (!id) delete me[slot];
@@ -167,6 +174,8 @@ module.exports = function (z) {
       // A community decoration or effect replaces the built-in one.
       if (body.kind === 'decoration') me.decoration = null;
       if (body.kind === 'effect') me.profileEffect = null;
+      // (0.65) One frame at a time: a Community frame replaces a built-in or self-made one.
+      if (body.kind === 'frame') { me.profileFrame = null; me.frameSpec = null; }
     }
     wears = null;
     save(); z.broadcastUser(me);

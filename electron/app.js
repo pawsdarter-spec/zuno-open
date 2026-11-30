@@ -288,8 +288,31 @@ let picked = null, streamSound = true, listed = new Map();
 function setupMediaPermissions() {
   const allowed = ['media', 'display-capture', 'notifications', 'fullscreen', 'clipboard-sanitized-write', 'speaker-selection'];
   const okFor = (wc, url) => !!win && !win.isDestroyed() && wc === win.webContents && trustOfUrl(url) !== null;
-  session.defaultSession.setPermissionRequestHandler((wc, permission, cb, details) => cb(allowed.includes(permission) && okFor(wc, details?.requestingUrl || wc?.getURL?.())));
-  session.defaultSession.setPermissionCheckHandler((wc, permission, origin) => allowed.includes(permission) && okFor(wc, origin || wc?.getURL?.()));
+  // (0.65) A server picked in Server Settings (not the official Zuno) has to ask before it can use
+  // the microphone or camera. The answer is remembered for that server, and can be undone by
+  // picking the server again.
+  const mediaOk = url => { const o = originOf(url); return trustOfUrl(url) !== 'chosen' || !!(readConfig().mediaOk || {})[o]; };
+  const askMedia = async (url, details) => {
+    const o = originOf(url);
+    if (mediaOk(url)) return true;
+    const kinds = details?.mediaTypes || [];
+    const what = kinds.includes('video') && kinds.includes('audio') ? 'your microphone and camera' : kinds.includes('video') ? 'your camera' : 'your microphone';
+    const { response } = await dialog.showMessageBox(win, {
+      type: 'question', buttons: ['Allow', "Don't allow"], defaultId: 1, cancelId: 1, noLink: true,
+      title: 'Microphone and camera', message: `Let ${o} use ${what}?`,
+      detail: "This server isn't the official Zuno. Only allow it if you trust whoever runs it.",
+    });
+    if (response !== 0) return false;
+    const cfg = readConfig(); cfg.mediaOk = { ...(cfg.mediaOk || {}), [o]: true }; writeConfig(cfg);
+    return true;
+  };
+  session.defaultSession.setPermissionRequestHandler((wc, permission, cb, details) => {
+    const url = details?.requestingUrl || wc?.getURL?.();
+    if (!allowed.includes(permission) || !okFor(wc, url)) return cb(false);
+    if (permission !== 'media') return cb(true);
+    askMedia(url, details).then(cb, () => cb(false));
+  });
+  session.defaultSession.setPermissionCheckHandler((wc, permission, origin) => allowed.includes(permission) && okFor(wc, origin || wc?.getURL?.()) && (permission !== 'media' || mediaOk(origin || wc?.getURL?.())));
   session.defaultSession.setDisplayMediaRequestHandler(async (req, cb) => {
     try {
       const frame = req.frame;
@@ -389,7 +412,7 @@ ipcMain.handle('zuno:connect', guard('local', async (_e, _t, input) => {
   const origin = normalizeUrl(input);
   if (!origin) return { ok: false, error: "That doesn't look like a server address." };
   if (!(await isZunoServer(origin))) return { ok: false, error: `No Zuno server answered at ${origin}. Check the address and that their Zuno is open.` };
-  writeConfig({ ...readConfig(), mode: 'remote', serverUrl: origin, modeChosen: origin !== ONLINE_SERVER });
+  { const cfg = readConfig(); const mediaOk = { ...(cfg.mediaOk || {}) }; delete mediaOk[origin]; writeConfig({ ...cfg, mediaOk, mode: 'remote', serverUrl: origin, modeChosen: origin !== ONLINE_SERVER }); }
   win.loadURL(origin);
   return { ok: true };
 }, { ok: false, error: 'Open Server Settings from the Zuno menu to change servers.' }));

@@ -1,0 +1,27 @@
+/* Zuno 0.61: responsive polish and low-cost rendering defaults. */
+.emoji-picker.ep-mobile61 { position: fixed !important; z-index: 10050 !important; inset-inline: 8px !important; bottom: max(8px, env(safe-area-inset-bottom)) !important; top: auto !important; width: auto !important; max-width: none !important; border-radius: 18px !important; overflow: hidden !important; overscroll-behavior: contain; touch-action: pan-y; }
+.emoji-picker.ep-mobile61 .ep-body { min-height: 0; overflow: hidden; }
+.emoji-picker.ep-mobile61 .ep-grid { max-height: min(48dvh, 390px); overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
+.emoji-picker.ep-mobile61 .ep-e { min-width: 36px; min-height: 40px; touch-action: manipulation; }
+.ep-shield { touch-action: none; }
+@media (max-width: 700px) { .emoji-picker { max-width: calc(100vw - 16px) !important; } }
+
+.st-presets61 { display: grid; gap: 7px; margin: 12px 0; }
+.st-preset-row61 { display: flex; flex-wrap: wrap; gap: 7px; }
+.st-preset-row61 button { width: 34px; height: 34px; border-radius: 10px; border: 1px solid var(--border); background: color-mix(in srgb, var(--preset) 24%, var(--input)); color: var(--text); cursor: pointer; }
+.st-preset-row61 [data-tag-color61] { background: var(--preset); box-shadow: inset 0 0 0 2px rgba(255,255,255,.18); }
+
+/* 0.62.1: a message that is only a picture/GIF link shows the picture without the link text */
+.msg .content.link-only { display: none; }
+/* 0.62.1: the Unread Mentions panel stays under its button and scrolls inside, however many pings */
+.menu.ping-inbox { max-height: min(70vh, calc(100vh - 90px)); }
+.menu.ping-inbox .pi-list { flex: 1 1 auto; min-height: 0; }
+.menu.ping-inbox .pi-head b { white-space: nowrap; }
+/* 0.62.1: lots of servers or an open folder: the whole rail scrolls as one, and the Add, Discover
+   and Bug buttons follow the last server instead of squeezing the server list into a tiny box. */
+.rail > .server-rail { flex: none; overflow: visible; }
+/* 0.63.1 (PC): "Jump to present / N new messages" sits centred above the message box, not on its edge. */
+@media (min-width: 761px) {
+  .chat .jump-present { left: 50%; right: auto; bottom: 128px; transform: translateX(-50%); }
+  .chat .jump-present.hidden { transform: translateX(-50%) translateY(12px) scale(.9); }
+}

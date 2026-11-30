@@ -523,3 +523,8 @@ a.conn:hover { background: rgba(255,255,255,.08); }
 .rt-row.on { box-shadow: inset 0 0 0 2px var(--brand); }
 .rt-row b { color: var(--header); }
 .rt-ico { font-size: 22px; }
+/* 0.62 custom server appearance */
+html.sv-has-custom-bg body { background-image: var(--sv-custom-gradient, linear-gradient(135deg, var(--main), var(--sidebar))), var(--sv-custom-bg) !important; background-size: cover !important; background-position: center !important; background-attachment: fixed !important; }
+html.sv-has-custom-bg .app { background: transparent !important; }
+.zuno62-translation { margin: 7px 0 2px 42px; padding: 8px 10px; border-left: 2px solid var(--sv-glow, var(--brand)); border-radius: 0 8px 8px 0; background: color-mix(in srgb, var(--panel) 78%, transparent); color: var(--text); font-size: .94em; white-space: pre-wrap; overflow-wrap: anywhere; }
+html.sv-has-custom-theme body { background-image: var(--sv-custom-gradient, linear-gradient(135deg, var(--main), var(--sidebar))) !important; background-attachment: fixed !important; }

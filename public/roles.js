@@ -102,7 +102,7 @@ function drawRoleEditor(el, sv, role, canEdit, redraw) {
     <div class="re-body"></div>`;
   $$('[data-tab]', el).forEach(b => b.addEventListener('click', () => { rolesUI.tab = b.dataset.tab; drawRoleEditor(el, sv, role, canEdit, redraw); }));
   $('#re-del', el)?.addEventListener('click', () => confirmDialog(`Delete ${role.name}?`, `${roleMembers(sv, role.id).length} people will lose this role and its permissions.`, 'Delete Role', async () => {
-    try { await api('DELETE', `/api/servers/${sv.id}/roles/${role.id}`); toast('Role deleted'); rolesUI.sel = null; await refresh({}); redraw(); } catch (e) { toast(e.message, true); }
+    try { await api('DELETE', `/api/servers/${sv.id}/roles/${role.id}`); toast('Role deleted'); rolesUI.sel = null; await refresh({ serverId: sv.id }); const fresh = svById(sv.id); if (fresh) { rolesUI.sel = fresh.roles[0]?.id || null; await ssRoles(body, fresh); } } catch (e) { toast(e.message, true); }
   }));
   const rb = $('.re-body', el);
   const dis = canEdit ? '' : ' disabled';

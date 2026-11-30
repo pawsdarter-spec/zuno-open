@@ -30,7 +30,7 @@ const fakeAi = http.createServer((req, res) => {
 
 function boot() {
   return new Promise((resolve, reject) => {
-    server = spawn(process.execPath, [path.join(__dirname, '..', 'server', 'index.js')], { env: { ...process.env, PORT, ZUNO_DATA_DIR: DIR, STRIPE_SECRET_KEY: '', RESEND_API_KEY: '', ZUNO_STAFF_SETUP: '1', ZUNO_TRUST_XFF: '1', ZUNO_SHIELD_MAX: '100000', ZUNO_SIGNUP_NET_MAX: '100000', ANTHROPIC_API_KEY: 'test-key', ANTHROPIC_BASE_URL: `http://localhost:${AI_PORT}`, ZUNO_PUSH_TEST_URL: `http://localhost:${AI_PORT + 1}/push/`, ZUNO_STAFF_DASHBOARD_PASSWORD: 'ZUNO_TEST_STAFF_PASSWORD' }, stdio: ['ignore', 'pipe', 'pipe'] });
+    server = spawn(process.execPath, [path.join(__dirname, '..', 'server', 'index.js')], { env: { ...process.env, PORT, ZUNO_DATA_DIR: DIR, ZUNO_TEST_ALLOW_BEARER: '1', ZUNO_NEW_CHAT_WAIT: '0', STRIPE_SECRET_KEY: '', RESEND_API_KEY: '', ZUNO_STAFF_SETUP: '1', ZUNO_TRUST_XFF: '1', ZUNO_SHIELD_MAX: '100000', ZUNO_SIGNUP_NET_MAX: '100000', ZUNO_AUTOSPAM: '0', ANTHROPIC_API_KEY: 'test-key', ANTHROPIC_BASE_URL: `http://localhost:${AI_PORT}`, ZUNO_PUSH_TEST_URL: `http://localhost:${AI_PORT + 1}/push/`, ZUNO_STAFF_DASHBOARD_PASSWORD: 'ZUNO_TEST_STAFF_PASSWORD' }, stdio: ['ignore', 'pipe', 'pipe'] });
     let out = '';
     server.stdout.on('data', d => { out += d; if (out.includes('Zuno is running')) resolve(); });
     server.stderr.on('data', d => process.stderr.write(d));
@@ -59,9 +59,9 @@ const step = (name, fn) => steps.push([name, fn]);
 const ctx = {};
 
 step('register and log in', async () => {
-  ctx.veil = (await ok('POST', '/api/register', { email: 'syl@test.dev', username: 'syl', password: 'secret12' })).token;
-  ctx.alice = (await ok('POST', '/api/register', { email: 'alice@test.dev', username: 'alice', password: 'secret12' })).token;
-  ctx.bob = (await ok('POST', '/api/register', { email: 'bob@test.dev', username: 'bob', password: 'secret12' })).token;
+  ctx.veil = (await ok('POST', '/api/register', { email: 'syl@gmail.com', username: 'syl', password: 'secret12' })).token;
+  ctx.alice = (await ok('POST', '/api/register', { email: 'alice@gmail.com', username: 'alice', password: 'secret12' })).token;
+  ctx.bob = (await ok('POST', '/api/register', { email: 'bob@gmail.com', username: 'bob', password: 'secret12' })).token;
   // (security) Staff tools that can take over or delete accounts need a fresh "Confirm it's you".
   await no(403, 'POST', `/api/mod/users/x/reset-link`, {}, ctx.veil);
   await ok('POST', '/api/me/reauth', { password: 'secret12' }, ctx.veil);
@@ -85,7 +85,7 @@ step('sessions: list, log out others, change password', async () => {
   await no(401, 'GET', '/api/me', null, ctx.alice);
   ctx.alice = changed.rotatedToken;
   await ok('GET', '/api/me', null, ctx.alice);
-  await ok('POST', '/api/login', { login: 'alice@test.dev', password: 'newpass12' });
+  await ok('POST', '/api/login', { login: 'alice@gmail.com', password: 'newpass12' });
 });
 step('password reset (staff link, email off)', async () => {
   const f = await ok('POST', '/api/password/forgot', { login: 'bob' });
@@ -188,7 +188,7 @@ step('Zuno Official gets its rules with the Terms link', async () => {
   assert.strictEqual(again.messages.filter(m => m.content.includes('Zuno Official Rules')).length, 1);
 });
 step('group DMs', async () => {
-  const carol = (await ok('POST', '/api/register', { email: 'carol@test.dev', username: 'carol', password: 'secret12' })).token;
+  const carol = (await ok('POST', '/api/register', { email: 'carol@gmail.com', username: 'carol', password: 'secret12' })).token;
   ctx.carolId = (await ok('GET', '/api/me', null, carol)).me.id;
   await ok('POST', '/api/friends/requests', { username: 'carol' }, ctx.alice);
   await ok('POST', '/api/friends/requests', { username: 'alice' }, carol);
@@ -283,8 +283,28 @@ step('ringtones: JJK fans get a special one, everyone else their own', async () 
   const tone = await fetch(`${BASE}/tones/SpecialTone.mp3`);
   assert.strictEqual(tone.headers.get('content-type'), 'audio/mpeg');
 });
+step('voice survives a brief live-event transport reconnect', async () => {
+  const room = 'dm:' + [ctx.aliceId, ctx.bobId].sort().join(':');
+  await ok('POST', '/api/rtc/join', { room }, ctx.alice);
+  const openEvents = async token => {
+    const { ticket } = await ok('POST', '/api/events/ticket', {}, token);
+    const controller = new AbortController();
+    const response = await fetch(`${BASE}/api/events?ticket=${encodeURIComponent(ticket)}`, { signal: controller.signal });
+    assert.strictEqual(response.status, 200);
+    return controller;
+  };
+  const first = await openEvents(ctx.alice);
+  first.abort();
+  await new Promise(r => setTimeout(r, 100));
+  const resumed = await openEvents(ctx.alice);
+  const joined = await ok('POST', '/api/rtc/join', { room }, ctx.bob);
+  assert.ok(joined.peers.some(p => p.userId === ctx.aliceId), 'brief SSE reconnect must not remove the caller from voice');
+  await ok('POST', '/api/rtc/leave', { room }, ctx.bob);
+  await ok('POST', '/api/rtc/leave', { room }, ctx.alice);
+  resumed.abort();
+});
 step('calls show up as messages; group calls ring everyone', async () => {
-  const mk = async n => { const t = (await ok('POST', '/api/register', { email: n + '@test.dev', username: n, password: 'secret12' })).token; return { t, id: (await ok('GET', '/api/me', null, t)).me.id }; };
+  const mk = async n => { const t = (await ok('POST', '/api/register', { email: n + '@gmail.com', username: n, password: 'secret12' })).token; return { t, id: (await ok('GET', '/api/me', null, t)).me.id }; };
   const [x, y, w] = [await mk('xena'), await mk('yuri'), await mk('wren')];
   for (const [a, b] of [[x, y], [x, w], [y, w]]) { await ok('POST', '/api/friends/requests', { username: (await ok('GET', '/api/me', null, b.t)).me.username }, a.t); await ok('POST', '/api/friends/requests', { username: (await ok('GET', '/api/me', null, a.t)).me.username }, b.t); }
   const room = 'dm:' + [x.id, y.id].sort().join(':');
@@ -397,7 +417,7 @@ step('0.16: notifications, friend suggestions, per-server profiles, notification
   assert.strictEqual((await ok('GET', '/api/me/notifications', null, ctx.bob)).unread, 0);
   const sug = await ok('GET', '/api/friends/suggestions', null, ctx.bob);
   assert.ok(Array.isArray(sug.suggestions));
-  const z = (await ok('POST', '/api/register', { email: 'zed@test.dev', username: 'zed', password: 'secret12' })).token;
+  const z = (await ok('POST', '/api/register', { email: 'zed@gmail.com', username: 'zed', password: 'secret12' })).token;
   await ok('POST', '/api/friends/requests', { username: 'zed' }, x.t); await ok('POST', '/api/friends/requests', { username: 'xena' }, z);
   const zs = await ok('GET', '/api/friends/suggestions', null, z);
   assert.ok(zs.suggestions.some(s => s.user.id === y.id && s.mutualFriends >= 1), 'friends of friends are suggested');
@@ -633,10 +653,10 @@ async function signup(body) {
 }
 step('0.21: name filter, profile moderation, a Zuno ban deletes the account, avatars as files, short invites', async () => {
   const { badName } = require('../server/namefilter');
-  for (const n of ['N1GG3R', 'n.i.g.g.a', 'xXpornXx', 'sexy_girl', 'peacock_nigger', '111111cock11111', '$$dick$$']) assert.ok(badName(n), n + ' should be blocked');
-  for (const n of ['Sussex', 'grape', 'Scunthorpe', 'peacock', 'therapist', 'Night Owls', 'Nigeria', 'cocktail', 'Dickens99', 'Analog 4']) assert.ok(!badName(n), n + ' should be fine');
-  assert.strictEqual((await signup({ email: 'p@test.dev', username: 'pornking', password: 'secret12' })).status, 400);
-  const t = (await signup({ email: 'tess@test.dev', username: 'tess', password: 'secret12' })).token;
+  for (const n of ['N1GG3R', 'n.i.g.g.a', 'xXpornXx', 'sexy_girl', 'peacock_nigger', '111111cock11111', '$$dick$$', 'dis', 'disraid', 'raid', 'DIS RAID']) assert.ok(badName(n), n + ' should be blocked');
+  for (const n of ['Sussex', 'grape', 'Scunthorpe', 'peacock', 'therapist', 'Night Owls', 'Nigeria', 'cocktail', 'Dickens99', 'Analog 4', 'discuss', 'raiders']) assert.ok(!badName(n), n + ' should be fine');
+  assert.strictEqual((await signup({ email: 'p@gmail.com', username: 'pornking', password: 'secret12' })).status, 400);
+  const t = (await signup({ email: 'tess@gmail.com', username: 'tess', password: 'secret12' })).token;
   await no(400, 'PATCH', '/api/me', { displayName: 'P0rn Star' }, t);
   await no(400, 'POST', '/api/servers', { name: 'hentai club' }, t);
   // An avatar sent as a picture is kept as a file, not inside the account.
@@ -653,7 +673,7 @@ step('0.21: name filter, profile moderation, a Zuno ban deletes the account, ava
   await no(403, 'PATCH', `/api/servers/${server.id}`, { vanity: 'owl' }, t);
   const mainInvite = (await ok('GET', `/api/servers/${server.id}`, null, t)).invite;
   for (let i = 0; i < 9; i++) {
-    const member = await signup({ email: `owl${i}@test.dev`, username: `owlmember${i}`, password: 'secret12' });
+    const member = await signup({ email: `owl${i}@gmail.com`, username: `owlmember${i}`, password: 'secret12' });
     assert.strictEqual(member.status, 200);
     await ok('POST', `/api/invites/${mainInvite}/join`, {}, member.token);
   }
@@ -667,7 +687,7 @@ step('0.21: name filter, profile moderation, a Zuno ban deletes the account, ava
   const gone = (await ok('GET', `/api/users/${tid}`, null, ctx.alice)).user;
   assert.match(gone.username, /^deleted_user_\d+$/); assert.match(gone.displayName, /^DELETED_USER_\d+$/);
   assert.ok(!(await ok('GET', `/api/servers/${server.id}`, null, ctx.alice)).server.members?.includes?.(tid));
-  assert.ok([403, 409].includes((await signup({ email: 'tess@test.dev', username: 'tess2', password: 'secret12' })).status));
+  assert.ok([403, 409].includes((await signup({ email: 'tess@gmail.com', username: 'tess2', password: 'secret12' })).status));
   // Appeals: the banned login can still see the ban and send one appeal; nothing else.
   const banned = (await ok('GET', '/api/me', null, t)).me;
   assert.ok(banned.ban?.canAppeal && banned.ban.reason === 'test');
@@ -720,7 +740,7 @@ step('0.24: the AI judge checks bios, statuses, names, nicknames and voice chann
   for (const n of ['Hard R', 'soft-a', 'the n word']) assert.ok(badName(n), n + ' should be blocked');
   for (const n of ['hardrock', 'software', 'hard rain']) assert.ok(!badName(n), n + ' should be fine');
   // The word filter now covers bios and voice statuses too, before the AI is even asked.
-  const t = (await signup({ email: 'judge@test.dev', username: 'judgey', password: 'secret12' })).token;
+  const t = (await signup({ email: 'judge@gmail.com', username: 'judgey', password: 'secret12' })).token;
   await no(400, 'PATCH', '/api/me', { bio: 'Sex' }, t);
   // What the word list misses, the AI judge catches.
   const before = aiCalls.length;
@@ -734,7 +754,7 @@ step('0.24: the AI judge checks bios, statuses, names, nicknames and voice chann
   await no(400, 'PATCH', '/api/me', { bio: 'totally a spicyword bio' }, t);
   assert.strictEqual(aiCalls.length, n);
   assert.ok(n > before);
-  assert.strictEqual((await signup({ email: 'judge2@test.dev', username: 'spicyword', password: 'secret12' })).status, 400);
+  assert.strictEqual((await signup({ email: 'judge2@gmail.com', username: 'spicyword', password: 'secret12' })).status, 400);
   const { server } = await ok('POST', '/api/servers', { name: 'Judge Hall' }, t);
   const vc = (await ok('POST', `/api/servers/${server.id}/channels`, { name: 'Lounge', type: 'voice' }, t)).channel;
   await no(400, 'PUT', `/api/channels/${vc.id}/voice-status`, { text: 'hard R hours' }, t);

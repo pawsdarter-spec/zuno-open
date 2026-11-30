@@ -157,9 +157,11 @@ renderMessages = function (...a) {
   if (!el || !convo || !(state.me?.blocked || []).length || chatVideoFull()) return r;
   const byId = new Map(convo.messages.map(m => [m.id, m]));
   let run = null;
+  // (0.62.1) Rows are patched, not redrawn: clear the old fold-ups first, and unfold shown rows.
+  for (const old of $$(':scope > .blocked-run', el)) old.remove();
   for (const row of $$(':scope > .msg[data-id]', el)) {
     const m = byId.get(row.dataset.id);
-    if (!m || !isBlockedByMe(m.authorId) || state.showBlocked.has(m.id)) { run = null; continue; }
+    if (!m || !isBlockedByMe(m.authorId) || state.showBlocked.has(m.id)) { row.classList.remove('blocked-hidden'); run = null; continue; }
     row.classList.add('blocked-hidden');
     if (!run) {
       run = document.createElement('button');
@@ -175,7 +177,8 @@ renderMessages = function (...a) {
 document.addEventListener('click', e => {
   const b = e.target.closest?.('.blocked-run');
   if (!b) return;
-  for (const id of b.dataset.ids.split(',')) state.showBlocked.add(id);
+  for (const id of b.dataset.ids.split(',')) { state.showBlocked.add(id); $(`#messages > .msg[data-id="${CSS.escape(id)}"]`)?.classList.remove('blocked-hidden'); }
+  b.remove();
   renderMessages();
 });
 

@@ -18,12 +18,12 @@ async function ok(method, url, token, body) {
   return r.data;
 }
 async function register(username) {
-  const r = await ok('POST', '/api/register', null, { email: `${username}@test.dev`, username, password: 'testing123', displayName: username });
+  const r = await ok('POST', '/api/register', null, { email: `${username}@gmail.com`, username, password: 'testing123', displayName: username });
   return r.token;
 }
 (async () => {
   try {
-    server = spawn(process.execPath, [path.join(__dirname, '..', 'server', 'index.js')], { env: { ...process.env, PORT, ZUNO_DATA_DIR: DIR, STRIPE_SECRET_KEY: '', RESEND_API_KEY: '', ZUNO_TRUST_XFF: '1' }, stdio: ['ignore', 'pipe', 'inherit'] });
+    server = spawn(process.execPath, [path.join(__dirname, '..', 'server', 'index.js')], { env: { ...process.env, PORT, ZUNO_DATA_DIR: DIR, ZUNO_TEST_ALLOW_BEARER: '1', STRIPE_SECRET_KEY: '', RESEND_API_KEY: '', ZUNO_TRUST_XFF: '1' }, stdio: ['ignore', 'pipe', 'inherit'] });
     await new Promise((resolve, reject) => {
       let out = ''; server.stdout.on('data', d => { out += d; if (out.includes('Zuno is running')) resolve(); });
       server.on('exit', code => reject(new Error('server exited ' + code)));

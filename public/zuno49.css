@@ -5,10 +5,11 @@
 @media (max-width: 760px) {
   /* ---------- the chat slides over the menu ---------- */
   .app, .app.show-nav { grid-template-columns: 72px 1fr 56px !important; }
-  .app > .main, .app.show-nav > .main { display: flex !important; position: fixed; inset: 0; z-index: 30; will-change: transform; transform: translate3d(0, 0, 0); transition: transform .3s cubic-bezier(.22, 1, .36, 1); box-shadow: -10px 0 30px rgba(0, 0, 0, .45); contain: layout paint; }
+  .app > .main, .app.show-nav > .main { display: flex !important; position: fixed; inset: 0; z-index: 30; transform: none; transition: transform .3s cubic-bezier(.22, 1, .36, 1); box-shadow: -10px 0 30px rgba(0, 0, 0, .45); contain: layout paint; }
   .app.show-nav > .main { transform: translate3d(calc(100vw - 56px), 0, 0); }
   .app.show-nav > .main > * { pointer-events: none; }
-  .app > .main.drag49m { transition: none; }
+  /* (0.62.1) Only a GPU layer while it moves: a permanent full-screen one left static noise on some Android phones. */
+  .app > .main.drag49m { transition: none; will-change: transform; }
   body.has-tabbar38 .app:not(.show-nav) > .main { bottom: calc(64px + env(safe-area-inset-bottom)); }
   html.desktop .app > .main { top: var(--tb, 0px); }
 

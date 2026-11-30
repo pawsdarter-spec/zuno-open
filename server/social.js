@@ -295,7 +295,7 @@ module.exports = function social(z) {
     const state = crypto.randomBytes(16).toString('hex');
     const redirect = `${siteUrl(req)}/api/connections/spotify/callback`;
     oauthStates.set(state, { uid: me.id, exp: Date.now() + 10 * 60e3, redirect });
-    const q = new URLSearchParams({ client_id: process.env.SPOTIFY_CLIENT_ID, response_type: 'code', redirect_uri: redirect, state, scope: 'user-read-currently-playing user-read-playback-state' });
+    const q = new URLSearchParams({ client_id: process.env.SPOTIFY_CLIENT_ID, response_type: 'code', redirect_uri: redirect, state, scope: 'user-read-currently-playing user-read-playback-state user-modify-playback-state' });
     return { url: `https://accounts.spotify.com/authorize?${q}` };
   });
   const donePage = (ok, text) => ({ __html: `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Zuno</title><body style="font-family:system-ui;background:#0c1312;color:#dce8e5;display:grid;place-items:center;height:100vh;margin:0;text-align:center"><div><div style="font-size:48px">${ok ? '🎧' : '😕'}</div><h2 style="color:#cffbf5">${text}</h2><p style="color:#8ea6a1">You can close this tab and go back to Zuno.</p></div><script src="/close-tab.js"></script>` });
@@ -333,6 +333,10 @@ module.exports = function social(z) {
     for (const u of users()) {
       if (!u.spotify || !z.isOnline(u.id) || !sharing(u)) continue;
       if (!songShown(u)) { if (music(u)?.source === 'spotify') setActivity(u, null, 'music'); continue; }
+      await pollSpotify(u);
+    }
+  }, 20e3).unref();
+  async function pollSpotify(u) {
       try {
         const r = await httpsJson('GET', 'https://api.spotify.com/v1/me/player/currently-playing', { headers: { Authorization: 'Bearer ' + (await spotifyToken(u)) } });
         const item = r.json?.item;
@@ -345,8 +349,23 @@ module.exports = function social(z) {
             start: now - (r.json.progress_ms || 0), end: now - (r.json.progress_ms || 0) + (item.duration_ms || 0), source: 'spotify' });
         } else if (music(u)?.source === 'spotify') setActivity(u, null, 'music');
       } catch (err) { u.spotifyLast = { at: Date.now(), status: 0, playing: false, error: clean(String(err?.message || err), 200) }; }
-    }
-  }, 20e3).unref();
+  }
+  // (0.64) The mini player above your profile: play, pause, skip. Needs Spotify Premium, and a
+  // connection made after 0.64 (older ones only asked to read what's playing).
+  route('POST', '/api/me/spotify/:action', async ({ me, params }) => {
+    const act = { play: ['PUT', 'play'], pause: ['PUT', 'pause'], next: ['POST', 'next'], previous: ['POST', 'previous'] }[params.action];
+    if (!act) fail(400, 'Unknown action.');
+    if (!spotifyReady() || !me.spotify) fail(400, 'Connect Spotify in Settings › Connections first.');
+    z.limit('spotify-ctl:' + me.id, 30, 60e3, 'Slow down a little.');
+    let r;
+    try { r = await httpsJson(act[0], `https://api.spotify.com/v1/me/player/${act[1]}`, { headers: { Authorization: 'Bearer ' + (await spotifyToken(me)), 'Content-Length': 0 } }); } catch { fail(502, "Couldn't reach Spotify. Try again."); }
+    if (r.status === 401 || (r.status === 403 && /scope/i.test(r.json?.error?.message || ''))) fail(403, 'Reconnect Spotify in Settings › Connections to use these buttons.');
+    if (r.status === 403) fail(403, 'Spotify only lets Premium accounts control playback from other apps.');
+    if (r.status === 404) fail(404, 'Open Spotify on one of your devices first.');
+    if (r.status >= 300) fail(400, r.json?.error?.message || "Spotify didn't do that.");
+    setTimeout(() => pollSpotify(me).catch(() => {}), 600);
+    return { ok: true };
+  });
 
   // ======================= Last.fm: the song, without Spotify's developer limits =======================
   // (0.43.1) Spotify only shares "now playing" with apps that are out of development mode (only
@@ -563,7 +582,7 @@ module.exports = function social(z) {
       return { type: 'youtube', url, site: 'YouTube', title, description: author, videoId: vid, image: proxied(`https://i.ytimg.com/vi/${vid}/hqdefault.jpg`), color: '#ff0033' };
     }
     const r = await safeGet(url, { maxBytes: 600e3, accept: 'text/html,image/*;q=0.9,*/*;q=0.5' });
-    if (/^image\//.test(r.type)) return { type: 'image', url, image: proxied(r.url) };
+    if (/^image\//.test(r.type)) return { type: 'image', url, image: proxied(r.url), ...(/^image\/gif/i.test(r.type) ? { gif: true } : {}) };
     if (!/html/.test(r.type)) return null;
     const html = r.body.subarray(0, 128 * 1024).toString('utf8'); // the useful tags are near the top
     const title = meta(html, ['og:title', 'twitter:title']) || decodeHtml(html.match(/<title[^>]{0,100}>([^<]{1,300})<\/title>/i)?.[1]);
@@ -588,6 +607,22 @@ module.exports = function social(z) {
     embedCache.set(url, { at: Date.now(), data: embed });
     if (embedCache.size > 800) embedCache.delete(embedCache.keys().next().value);
     return { embed };
+  });
+  // (0.62.1) Starring a GIF linked from another site: Zuno keeps its own copy, so it can be
+  // favorited and sent again like any other GIF (and the other site never sees who sends it).
+  const importedGifs = new Map(); // source url -> /uploads/… (memory only)
+  route('POST', '/api/gifs/import', async ({ me, body }) => {
+    const url = String(body.url || '').slice(0, 2000);
+    if (!/^https?:\/\//i.test(url)) fail(400, 'Not a link.');
+    if (importedGifs.has(url)) return importedGifs.get(url);
+    z.limit('gif-import:' + me.id, 20, 3600e3, "You've saved a lot of GIFs this hour. Try again later.");
+    let r;
+    try { r = await safeGet(url, { maxBytes: 8e6, accept: 'image/gif' }); } catch { fail(400, "That GIF couldn't be saved."); }
+    if (r.cut || !/^image\/gif/i.test(r.type) || z.sniff(r.body)?.ext !== 'gif') fail(400, 'Only GIFs up to 8 MB can be saved.');
+    const out = { url: z.storeUpload(r.body, 'gif'), w: r.body.readUInt16LE(6), h: r.body.readUInt16LE(8) };
+    importedGifs.set(url, out);
+    if (importedGifs.size > 500) importedGifs.delete(importedGifs.keys().next().value);
+    return out;
   });
   hooks.rawRoutes.push({ path: '/api/embed/img', fn: async (req, res, url) => {
     const u = url.searchParams.get('u') || '';

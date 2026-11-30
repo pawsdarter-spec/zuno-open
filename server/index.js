@@ -10,10 +10,25 @@ const { data, save, flush, DATA_DIR } = require('./db');
 const CONFIG = require('./config'); // the settings most people want to change (server/config.js)
 data.servers ||= {};          // id -> { id, name, ownerId, iconColor, icon, members: [ids], channels: [{ id, name, type }], invite }
 data.channelMessages ||= {};  // channelId -> { messages: [] }
+data.securityPersonnel ||= [];
+data.securityEvents ||= [];
+data.ipBans ||= [];
 
 const UPLOAD_DIR = path.join(DATA_DIR, 'uploads');
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+// Account email providers are deliberately allowlisted (exact domains only).
+const EMAIL_ALLOWED_DOMAINS = new Set(['gmail.com', 'proton.me']);
+const allowedAccountEmail = value => {
+  const email = String(value || '').trim().toLowerCase();
+  if (!EMAIL_RE.test(email)) return false;
+  const domain = email.slice(email.lastIndexOf('@') + 1);
+  return EMAIL_ALLOWED_DOMAINS.has(domain);
+};
 
+// (0.60, off for now) Session binding: a session token only works together with its own HttpOnly
+// cookie. Turn on with ZUNO_BIND_SESSIONS=1 once two-factor/recovery/handoff logins set the cookie
+// and switching accounts no longer relies on a second token in the same browser.
+const BIND_SESSIONS = process.env.ZUNO_BIND_SESSIONS === '1' && process.env.ZUNO_TEST_ALLOW_BEARER !== '1';
 const ACCENTS = ['mint', 'lagoon', 'grape', 'coral', 'sunny'];
 const PREF_BOOLS = ['profileSounds', 'autoplaySounds', 'animatedBackgrounds', 'animatedBanners', 'reduceMotion',
   'desktopNotifications', 'notificationSound', 'sendTyping', 'showTyping', 'enterToSend', 'filterSpam'];
@@ -371,7 +386,7 @@ function publicUserFresh(u) {
 // Only ever sent to the account owner: includes their email.
 function privateMe(u) {
   const prefs = { ...PREF_DEFAULTS, ...(u.prefs || {}) };
-  return { ...publicUser(u), statusPref: u.status, email: u.email || '', prefs, isStaff: isStaff(u), isManager: isManager(u), inboxCount: (u.inbox || []).length, suspendedUntil: isSuspended(u) ? u.suspendedUntil : null, bloomInfo: bloomStatus(u), limits: perksFor(u), favGifs: u.favGifs || [], blocked: u.blocked || [], ban: banView(u), isFounder: u.username === CONFIG.FOUNDER };
+  return { ...publicUser(u), statusPref: u.status, email: u.email || '', prefs, isStaff: isStaff(u), isManager: isManager(u), inboxCount: (u.inbox || []).length, suspendedUntil: isSuspended(u) ? u.suspendedUntil : null, bloomInfo: bloomStatus(u), limits: perksFor(u), favGifs: u.favGifs || [], blocked: u.blocked || [], ban: banView(u), isFounder: isFounder(u.id) };
 }
 // What a banned person sees about their ban (and their appeal).
 function banView(u) {
@@ -541,6 +556,14 @@ function visitorTag(req) {
   return req.zunoTag;
 }
 const blockTag = req => 'b' + crypto.createHmac('sha256', TAG_KEY).update(networkOf(req) || '?').digest('base64url').slice(0, 18);
+// Durable IP-ban fingerprints: only keyed hashes of coarse networks are persisted, never raw IPs.
+const IP_BAN_SECRET = String(process.env.ZUNO_IP_BAN_SECRET || '');
+function ipBanKeyForAddress(address) {
+  if (!IP_BAN_SECRET || IP_BAN_SECRET.length < 32) return null;
+  const network = networkOfAddr(address);
+  if (!network) return null;
+  return crypto.createHmac('sha256', IP_BAN_SECRET).update(network).digest('hex');
+}
 // (0.53.1) The shield: every request (pages, files, the API) counts against its visitor tag before
 // any other work is done. Too many in 10 seconds gets a tiny "slow down"; keep going and that visitor
 // is shut out for a while with no work done at all, so a flood can't eat the server's time.
@@ -558,6 +581,8 @@ function shieldBlocks(req, res) {
   if (BLOCKED_PREFIXES.length && BLOCKED_PREFIXES.some(p => rawAddress(req).startsWith(p))) { refuse(res, 403); return true; }
   const block = blockTag(req), bj = blockJail.get(block);
   if (bj?.until > now) { refuse(res, 429); return true; }
+  const ipKey = ipBanKeyForAddress(rawAddress(req));
+  if (ipKey && (data.ipBans || []).some(x => x.key === ipKey && (!x.expiresAt || x.expiresAt > now))) { refuse(res, 403); return true; }
   if (b.reset < now) { b.n = 0; b.reset = now + SHIELD_WINDOW; b.over = Math.max(0, b.over - 1); }
   // App files are cheap (kept in memory) and a page load asks for many: they count a quarter.
   const was = b.n;
@@ -585,9 +610,10 @@ lagWatch.enable();
 let overloaded = false;
 setInterval(() => { overloaded = lagWatch.mean / 1e6 > 250; if (overloaded) console.warn(`Busy: ${Math.round(lagWatch.mean / 1e6)} ms behind, turning away guests.`); lagWatch.reset(); }, 2000).unref();
 function shedsLoad(req, res) {
-  if (!overloaded || !req.url.startsWith('/api/')) return false;
+  if (!overloaded || !req.url.startsWith('/api/') || req.url.startsWith('/api/version') || req.url.startsWith('/api/maintenance')) return false;
   const a = String(req.headers.authorization || '');
-  if (a.startsWith('Bearer ') && sessionFor(tokenKey(a.slice(7).trim()))) return false;
+  if (cookieToken(req) && sessionFor(tokenKey(cookieToken(req)))) return false;
+  if (a.startsWith('Bearer ') && (!BIND_SESSIONS || cookieToken(req) === a.slice(7).trim()) && sessionFor(tokenKey(a.slice(7).trim()))) return false;
   if (a.startsWith('Bot ')) return false;
   if (req.url.startsWith('/api/events?ticket=')) return false;
   refuse(res, 503);
@@ -596,6 +622,47 @@ function shedsLoad(req, res) {
 function refuse(res, code) {
   try { res.writeHead(code, { 'Content-Type': 'application/json', 'Retry-After': '60', Connection: 'close', 'Cache-Control': 'no-store' }); res.end('{"error":"Too many requests. Wait a minute and try again."}'); } catch {}
 }
+// (0.58.1) Front door only. On Render, Zuno answers on heyzuno.uk through Cloudflare. The old
+// onrender.com address is closed: a page visit there is sent to heyzuno.uk, everything else is
+// dropped before any work is done. Requests that reach Render without passing through Cloudflare
+// (someone aiming at Render directly with our name) are counted, and dropped too once
+// ZUNO_CF_ONLY=1 is set. ZUNO_CF_ONLY=0 turns the whole gate off. Only counts are logged, never addresses.
+const GATE_ON = !!process.env.RENDER && process.env.ZUNO_CF_ONLY !== '0';
+const GATE_STRICT = process.env.ZUNO_CF_ONLY === '1';
+const GATE_HOME = String(process.env.ZUNO_CANONICAL_HOST || 'heyzuno.uk').replace(/[^a-z0-9.-]/gi, '');
+const gateCount = { cf: 0, old: 0, direct: 0 };
+const EDGE_SECRET = process.env.ZUNO_EDGE_SECRET && process.env.ZUNO_EDGE_SECRET.length >= 24 ? Buffer.from(process.env.ZUNO_EDGE_SECRET) : null;
+function originGate(req, res) {
+  if (!GATE_ON || req.url === '/healthz') return false;
+  const host = String(req.headers.host || '').split(':')[0].toLowerCase();
+  const hops = String(req.headers['x-forwarded-for'] || '').split(',').map(x => x.trim()).filter(Boolean);
+  const viaCf = isCloudflare(hops[hops.length - 1] || req.socket.remoteAddress);
+  if (host.endsWith('.onrender.com')) {
+    gateCount.old++;
+    if (req.method === 'GET' && /text\/html/.test(req.headers.accept || '')) {
+      try { res.writeHead(301, { Location: `https://${GATE_HOME}/`, 'Cache-Control': 'no-store', Connection: 'close' }); res.end(); } catch {}
+    } else req.socket.destroy();
+    return true;
+  }
+  // (0.64) With ZUNO_EDGE_SECRET set (and the same value added as an "x-zuno-edge" request header
+  // by a Cloudflare Transform Rule), only requests that went through Zuno's own Cloudflare zone are
+  // answered. Anything that reaches Render another way is dropped before any work.
+  if (EDGE_SECRET) {
+    const got = Buffer.from(String(req.headers['x-zuno-edge'] || ''));
+    if (got.length !== EDGE_SECRET.length || !crypto.timingSafeEqual(got, EDGE_SECRET)) { gateCount.direct++; req.socket.destroy(); return true; }
+    gateCount.cf++; return false;
+  }
+  if (viaCf) { gateCount.cf++; return false; }
+  gateCount.direct++;
+  if (!GATE_STRICT) return false;
+  req.socket.destroy();
+  return true;
+}
+if (GATE_ON) setInterval(() => {
+  const { cf, old, direct } = gateCount;
+  if (old || direct) console.log(`Gate (last minute): ${cf} through Cloudflare, ${old} to the old onrender address (closed), ${direct} around Cloudflare${GATE_STRICT || EDGE_SECRET ? ' (dropped)' : ''}.`);
+  gateCount.cf = gateCount.old = gateCount.direct = 0;
+}, 60e3).unref();
 setInterval(() => { const now = Date.now(); for (const [k, b] of shieldMap) if (b.reset < now - 60e3 && b.jail < now) shieldMap.delete(k); for (const [k, j] of blockJail) if (j.until < now && ![...j.tags].some(t => shieldMap.get(t)?.jail > now)) blockJail.delete(k); }, 60e3).unref();
 // Route-level limits: [method, path pattern, max, window, who]
 const LIMITS = [
@@ -615,6 +682,7 @@ function checkLimits(req, pathname, me) {
   else if (req.method !== 'GET' && !me.bot) limit('api-w:' + me.id, 300, 60e3, "You're doing that too fast. Wait a minute.");
   // (0.53.1) Reading has a ceiling too (a logged-in script could fetch heavy pages endlessly).
   if (me && !me.bot) limit('api-r:' + me.id, 900, 60e3, 'Too many requests. Wait a minute and try again.');
+  hooks.modGuard?.(req, pathname, me); // (0.63) mass-moderation limits (zuno63.js)
   for (const [method, re, max, win, who, msg] of LIMITS) {
     if (req.method === method && re.test(pathname)) limit(`${re}:${who === 'ip' ? visitorTag(req) : me?.id || visitorTag(req)}`, max, win, msg);
   }
@@ -781,12 +849,14 @@ route('POST', '/api/register', async ({ body, req, res }) => {
   const email = clean(body.email, 254).toLowerCase();
   const username = clean(body.username, 64).toLowerCase();
   const password = String(body.password || '');
-  if (!EMAIL_RE.test(email)) fail(400, 'Please enter a valid email address.');
-  { const why = await burner.checkEmail(email); if (why) fail(400, why); } // (0.53.1) no throwaway emails
+  if (!allowedAccountEmail(email)) fail(400, 'Zuno accounts currently accept only @gmail.com and @proton.me email addresses.');
   if (!USERNAME_RE.test(username)) fail(400, 'Usernames must be 2–32 characters: letters, numbers, _ and . only.');
   if (password.length < MIN_PASSWORD) fail(400, `Passwords need at least ${MIN_PASSWORD} characters.`);
   if (badUsername(username)) fail(400, NAME_ERROR);
-  await judgeText({ username, 'display name': clean(body.displayName, 32) });
+  // Run independent remote checks together: a slow email reputation lookup no longer waits
+  // for the username text judge (and vice versa), reducing signup latency.
+  const [emailRisk] = await Promise.all([burner.checkEmail(email), judgeText({ username, 'display name': clean(body.displayName, 32) })]);
+  if (emailRisk) fail(400, emailRisk); // (0.53.1) no throwaway emails
   if (Object.values(data.users).some(u => u.email === email)) fail(409, 'An account with that email already exists.');
   if ((data.bannedEmails || []).includes(sha(email))) fail(403, 'That email belongs to an account that was banned from Zuno.');
   for (const fn of hooks.beforeRegister) await fn({ email, username, req, res });
@@ -818,7 +888,8 @@ const loginFails = new Map(); // user id -> { n, at }
 setInterval(() => { for (const [k, v] of loginFails) if (Date.now() - v.at > 15 * 60e3) loginFails.delete(k); }, 60e3).unref();
 route('POST', '/api/login', async ({ body, req, res }) => {
   // "login" can be an email or a username.
-  const login = clean(body.login ?? body.username, 254).toLowerCase();
+  // (0.62.1) People often type their username as "@name"; that's a username, not an email.
+  const login = clean(body.login ?? body.username, 254).toLowerCase().trim().replace(/^@(?=[^@]+$)/, '');
   const user = Object.values(data.users).find(u => (login.includes('@') ? u.email === login : u.username === login))
     // A banned account can still log in by its old username while it can appeal.
     || (!login.includes('@') && Object.values(data.users).find(u => u.banned?.snapshot?.username === login));
@@ -1238,6 +1309,14 @@ route('GET', '/api/users/:id', async ({ me, params }) => {
   return { user: publicUser(u), relationship: relationship(me.id, u.id) };
 });
 
+// Public, read-only profile lookup for shareable /profiles/:username URLs.
+route('GET', '/api/profiles/:username', async ({ params }) => {
+  const name = clean(params.username, 32).toLowerCase();
+  const u = Object.values(data.users).find(x => String(x.username || '').toLowerCase() === name && !x.deletedAt && !x.system && !x.webhook);
+  if (!u) fail(404, 'That Zuno profile could not be found.');
+  return { user: publicUser(u) };
+}); // signed-in only: profiles aren't open to anyone scraping the site
+
 // Zuno Staff can give or take away badges. The founder's own badges, and the Staff badge itself,
 // are the founder's alone.
 route('POST', '/api/users/:id/badges', async ({ me, params, body, token }) => {
@@ -1251,7 +1330,8 @@ route('POST', '/api/users/:id/badges', async ({ me, params, body, token }) => {
   if (badge === 'staff' && STAFF_NAMES.has(u.username) && !body.on) fail(400, 'This person is staff in the server settings, so the badge stays.');
   if (badge === 'staff' && u.id === me.id && !body.on) fail(400, "You can't remove your own staff badge.");
   if (badge === 'zuno_manager' && !isFounder(me.id)) fail(403, 'Only the founder can give or take away Zuno Manager.');
-  if (badge === 'staff' && !overStaff(me)) fail(403, 'Only the founder or a Zuno Manager can give or take away the staff badge.');
+  // (0.63) After the 30 Nov attack: only the founder hands out (or takes away) staff powers.
+  if ((badge === 'staff' || badge === 'zuno_manager') && !isFounder(me.id)) fail(403, 'Only the founder can give or take away the Staff and Zuno Manager badges.');
   if (isStaff(u) && u.id !== me.id && !body.on && !overStaff(me)) fail(403, "Only the founder or a Zuno Manager can take badges from other staff.");
   const grants = new Set(u.badgeGrants || []), removals = new Set(u.badgeRemovals || []);
   if (body.on) { grants.add(badge); removals.delete(badge); } else { grants.delete(badge); removals.add(badge); }
@@ -1528,7 +1608,13 @@ function postMessage(conv, author, content, extra = {}) {
   if (!author.system && !author.bot) {
     author.stats ||= {};
     const before = badgesFor(author).length;
-    author.stats.messages = (author.stats.messages || 0) + 1;
+    // (0.62.1) Only messages other people can read count toward Chatterbox, at most one every
+    // 5 seconds, so it can't be farmed by spamming an empty server.
+    const humans = (conv.members || conv.server?.members || []).filter(id => id !== author.id && data.users[id] && !data.users[id].bot && !data.users[id].system).length;
+    if (humans >= (conv.kind === 'channel' ? 2 : 1) && Date.now() - (author.stats.countedAt || 0) >= 5000) {
+      author.stats.countedAt = Date.now();
+      author.stats.messages = (author.stats.messages || 0) + 1;
+    }
     if (badgesFor(author).length !== before) broadcastUser(author); // just earned Chatterbox
   }
   author.lastRead ||= {};
@@ -1582,7 +1668,7 @@ function cleanGif(g) {
   // KLIPY GIFs, or GIFs people uploaded to Zuno (so they can be favorited and sent again).
   const ok = u => typeof u === 'string' && (/^https:\/\/([a-z0-9-]+\.)*klipy\.com\//i.test(u) || /^\/uploads\/[a-z0-9]+\.gif$/.test(u)) && u.length < 600;
   if (!ok(g.url)) fail(400, "That GIF couldn't be sent.");
-  return { url: g.url, preview: ok(g.preview) ? g.preview : g.url, w: Math.min(2000, Number(g.w) || 0), h: Math.min(2000, Number(g.h) || 0), title: clean(g.title, 120), ...(/^\/uploads\/[a-z0-9]+\.gif$/.test(g.from) ? { from: g.from } : {}) };
+  return { url: g.url, preview: ok(g.preview) ? g.preview : g.url, w: Math.min(2000, Number(g.w) || 0), h: Math.min(2000, Number(g.h) || 0), title: clean(g.title, 120), ...(typeof g.from === 'string' && g.from.length < 600 && /^(\/uploads\/[a-z0-9]+\.gif|https:\/\/[^\s"'<>]+)$/.test(g.from) ? { from: g.from } : {}) };
 }
 function cleanReply(conv, replyTo) {
   if (!replyTo) return undefined;
@@ -2189,7 +2275,7 @@ function staffGuard(me, u) {
   if (isStaff(u) && !overStaff(me)) fail(403, 'Only the founder or a Zuno Manager can do that to other staff.');
 }
 // Everything other staff do with staff tools, or in servers they don't own, goes to the founder right away.
-function founder() { const u = userByName(CONFIG.FOUNDER); return u && !u.bot ? u : null; }
+function founder() { const u = data.users[founderId()]; return u && !u.bot && !u.deleted ? u : null; }
 function tellFounder(actor, text, extra = {}) {
   const f = founder();
   if (!f || !actor || actor.id === f.id || actor.system || !isStaff(actor)) return;
@@ -2589,7 +2675,15 @@ const rolesOf = (sv, uid) => (sv.memberRoles?.[uid] || []).filter(id => roleById
 // role. veil (the founder) ranks above every other staff member. The owner stays protected: staff
 // can't act on the owner or do owner-only things.
 const staffIn = uid => isStaff(data.users[uid]);
-const isFounder = uid => data.users[uid]?.username === CONFIG.FOUNDER;
+// (0.64) The founder is pinned to one account ID the first time it's seen, never to a name: if the
+// founder's username were ever freed and taken by someone else, they would not become the founder.
+function founderId() {
+  if (data.founderId && data.users[data.founderId]) return data.founderId;
+  const f = Object.values(data.users).filter(u => u.username === CONFIG.FOUNDER && !u.bot && !u.system && !u.deleted).sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0))[0];
+  if (f && !data.founderId) { data.founderId = f.id; save(); }
+  return data.founderId || null;
+}
+const isFounder = uid => !!uid && uid === founderId();
 function topPos(sv, uid) {
   if (uid === sv.ownerId) return -1;
   if (isFounder(uid)) return -0.75;
@@ -2599,11 +2693,15 @@ function topPos(sv, uid) {
   sv.roles.forEach((r, i) => { if (i < best && mine.includes(r.id)) best = i; });
   return best;
 }
+// (0.63.1) In Zuno Official, running the server (roles, channels, settings, bots, invites,
+// @everyone) is for the founder and staff only, whatever a role or a channel setting says.
+const OFFICIAL_STAFF_ONLY = ['administrator', 'manage_roles', 'manage_server', 'manage_channels', 'manage_integrations', 'manage_invites', 'mention_everyone'];
+const officialCap = (sv, uid, p) => { if (sv.official && uid !== sv.ownerId && !staffIn(uid)) for (const k of OFFICIAL_STAFF_ONLY) p.delete(k); return p; };
 function basePerms(sv, uid, asMember = false) {
   if (uid === sv.ownerId || (!asMember && staffIn(uid))) return new Set(PERM_KEYS);
   const p = new Set(everyoneRole(sv).perms);
   for (const id of rolesOf(sv, uid)) for (const x of roleById(sv, id).perms) p.add(x);
-  return p.has('administrator') ? new Set(PERM_KEYS) : p;
+  return officialCap(sv, uid, p.has('administrator') ? new Set(PERM_KEYS) : p);
 }
 // Channels in a category share the category's permissions unless they're "unsynced".
 function overridesFor(sv, ch) {
@@ -2626,7 +2724,7 @@ function permsIn(sv, ch, uid) {
   }
   return memberPermsIn(sv, ch, uid);
 }
-function memberPermsIn(sv, ch, uid, asMember = false) {
+function memberPermsInRaw(sv, ch, uid, asMember = false) {
   const base = basePerms(sv, uid, asMember);
   if (uid === sv.ownerId || base.has('administrator')) return base;
   const p = new Set(base);
@@ -2649,6 +2747,7 @@ function memberPermsIn(sv, ch, uid, asMember = false) {
   for (const fn of hooks.channelPerms) fn(sv, ch, uid, p);
   return p;
 }
+function memberPermsIn(sv, ch, uid, asMember = false) { return officialCap(sv, uid, memberPermsInRaw(sv, ch, uid, asMember)); }
 const can = (sv, uid, perm, ch = null) => (ch ? permsIn(sv, ch, uid) : basePerms(sv, uid)).has(perm);
 const canView = (sv, ch, uid) => permsIn(sv, ch, uid).has('view_channels');
 function need(sv, me, perm, ch = null, msg = null) {
@@ -2708,7 +2807,7 @@ function officialServer() {
 }
 function joinOfficial(u) {
   const sv = officialServer();
-  if (!sv || !u || u.system || u.bot || sv.members.includes(u.id) || (sv.removedUsers || []).includes(u.id)) return false;
+  if (!sv || !u || u.system || u.bot || sv.members.includes(u.id) || (sv.removedUsers || []).includes(u.id) || (sv.leftUsers || []).includes(u.id)) return false;
   sv.members.push(u.id);
   const auto = (sv.roles || []).filter(r => r.autoJoin && !r.everyone && !r.managed).map(r => r.id); // roles given on join
   if (auto.length) { sv.memberRoles ||= {}; sv.memberRoles[u.id] = [...new Set([...(sv.memberRoles[u.id] || []), ...auto])]; }
@@ -2887,7 +2986,8 @@ function dropRole(sv, roleId) {
 }
 route('POST', '/api/servers/:id/leave', async ({ me, params }) => {
   const sv = getServer(me, params.id);
-  if (sv.official) fail(400, "Everyone's in Zuno Official, so it can't be left.");
+  // (0.62.1) Zuno Official can be left too; you stay out until you join again from Discover.
+  if (sv.official) sv.leftUsers = [...new Set([...(sv.leftUsers || []), me.id])];
   if (sv.ownerId === me.id) fail(400, "Owners can't leave their own server. Delete it instead.");
   removeMember(sv, me.id);
   return { ok: true };
@@ -3327,6 +3427,7 @@ function joinServer(sv, me, via) {
   sv.members.push(me.id);
   if (!sv.vanityUnlockedAt && sv.members.length >= 10) sv.vanityUnlockedAt = Date.now();
   if (sv.removedUsers) sv.removedUsers = sv.removedUsers.filter(id => id !== me.id);
+  if (sv.leftUsers) sv.leftUsers = sv.leftUsers.filter(id => id !== me.id);
   sv.joinedVia ||= {}; sv.joinedVia[me.id] = via;
   me.joinedAt ||= {}; me.joinedAt[sv.id] = Date.now();
   const general = sv.welcomeMessages === false ? null : sv.channels.find(c => c.id === sv.welcomeChannelId) || sv.channels.find(c => c.type === 'text');
@@ -4212,7 +4313,7 @@ function canReadAttachment(user, a) {
 function mediaUser(req) {
   const authz = req.headers.authorization || '';
   if (authz.startsWith('Bot ')) return botFromToken(authz.slice(4).trim());
-  if (authz.startsWith('Bearer ')) return userFromToken(authz.slice(7).trim());
+  if (authz.startsWith('Bearer ')) { const bearer = authz.slice(7).trim(); if (BIND_SESSIONS && cookieToken(req) !== bearer) return null; return userFromToken(bearer); }
   return userFromToken(cookieToken(req));
 }
 // Private files can be kept by the browser that opened them for an hour (0.57: was a year), never by
@@ -4238,7 +4339,7 @@ const CSP = [
   "frame-ancestors 'none'",
 ].join('; ');
 // One bad request (a broken web address, a weird header) must never take the whole server down.
-const server = http.createServer((req, res) => (shieldBlocks(req, res) || shedsLoad(req, res) ? null : handleRequest(req, res))?.catch(err => {
+const server = http.createServer((req, res) => (originGate(req, res) || shieldBlocks(req, res) || shedsLoad(req, res) ? null : handleRequest(req, res))?.catch(err => {
   if (!(err instanceof URIError)) console.error('Request failed:', err);
   try { if (!res.headersSent) res.writeHead(400, { 'Content-Type': 'text/plain' }); res.end('Bad request'); } catch {}
 }));
@@ -4294,6 +4395,7 @@ async function handleRequest(req, res) {
     res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
     return res.end(JSON.stringify({ version: SERVER_VERSION, minDesktop: MIN_DESKTOP, gifs: !!(process.env.KLIPY_KEY || process.env.KLIP_KEY), bloom: stripeReady() }));
   }
+  if (/^\/profiles\/[a-z0-9_.]{2,32}\/?$/i.test(url.pathname)) return serveStatic('/index.html', res, req);
   if (url.pathname === '/bloom/thanks') return serveStatic('/bloom-thanks.html', res, req);
   if (url.pathname === '/terms') return serveStatic('/terms.html', res, req);
   if (url.pathname === '/privacy') return serveStatic('/privacy.html', res, req);
@@ -4360,10 +4462,16 @@ async function handleRequest(req, res) {
     try {
       const authz = req.headers.authorization || '';
       const isBotAuth = authz.startsWith('Bot ');
-      const rawToken = isBotAuth ? null : authz.replace(/^Bearer /, '') || null;
+      const bearerToken = !isBotAuth && authz.startsWith('Bearer ') ? authz.slice(7).trim() : null;
+      const cookie = cookieToken(req);
+      // Human session tokens are no longer standalone API credentials. A copied token alone
+      // cannot authenticate from another app/device: it must match the HttpOnly first-party cookie.
+      // Integrations should use dedicated, scoped Bot credentials instead.
+      if (bearerToken && BIND_SESSIONS && (!cookie || bearerToken !== cookie)) fail(401, 'This session token is browser-bound. Use your signed-in Zuno session or a scoped bot credential.');
+      const rawToken = isBotAuth ? null : BIND_SESSIONS ? cookie : bearerToken; // the cookie alone never signs API calls (only with binding on)
       const token = rawToken ? tokenKey(rawToken) : null; // handlers only ever see the fingerprint
       const me = isBotAuth ? botFromToken(authz.slice(4).trim()) : userFromKey(token);
-      if (me && rawToken && !isBotAuth && cookieToken(req) !== rawToken) res.setHeader('Set-Cookie', sessionCookie(rawToken, req));
+      if (!BIND_SESSIONS && me && rawToken && !isBotAuth && cookie !== rawToken) res.setHeader('Set-Cookie', sessionCookie(rawToken, req));
       if (r.auth && !me) fail(401, isBotAuth ? 'That bot token is invalid. Make a new one in Settings > Developer.' : 'Not signed in.');
       // Employee tools have a second, one-time password unlock in addition to normal staff roles.
       // Protect every API used by the Employee Dashboard, not just its visible controls.
@@ -4432,7 +4540,7 @@ const feat = require('./features')({
   channelConv, channelConvFor, dmConv, groupConv, convOf, findChannel, findMessage, getServer, getManagedServer, ensureRoles, need, can, permsIn, canView, basePerms,
   outranks, canEditRole, roleById, rolesOf, audit, refreshServer, serverSummary, officialServer, isStaff, needStaff, hasBloom, isBlocked, areFriends,
   hashPassword, checkPassword, MIN_PASSWORD, createSession, endSessions, sessionFor, limit, visitorTag, sniff, storeUpload, removeUpload, PERM_INFO, PERM_KEYS,
-  DEFAULT_EVERYONE, SYSTEM_ID, PUBLIC_URL, EMAIL_RE, USERNAME_RE, devBot, rooms, roomMembers, leaveRoom, streams, isOnline, effectiveStatus, sha, dmKey,
+  DEFAULT_EVERYONE, SYSTEM_ID, PUBLIC_URL, EMAIL_RE, allowedAccountEmail, USERNAME_RE, devBot, rooms, roomMembers, leaveRoom, streams, isOnline, effectiveStatus, sha, dmKey,
   PKG, lastPost, removeMember, streamWrite, needReauth, isFounder,
 });
 const ctx2 = {
@@ -4445,7 +4553,7 @@ const ctx2 = {
   PKG, streamWrite, dmRecord, ACCENTS, BLOOM_ACCENTS, voiceUpdate, canEditRole, checkGrant, basePerms, SERVER_COLORS, channelConvFor, sendMail: (...a) => feat.sendMail(...a), feat,
   invitePreview, DISCOVERY_TAGS, effectiveStatus, isFounder, CONFIG, appView, devBot, getManagedServer, audit, isOnline,
   outranks, canReadAttachment, rolesOf, badgesFor, REPORT_REASONS, joinServer, friendIds, USERNAME_RE, STAFF_NAMES,
-  removeMember, channelMessagesOf: id => data.channelMessages[id], userByName, checkEmail: burner.checkEmail, networkOf, networkOfAddr,
+  removeMember, channelMessagesOf: id => data.channelMessages[id], userByName, checkEmail: burner.checkEmail, networkOf, networkOfAddr, rawAddress, ipBanKeyForAddress, modAction,
   svLimits: () => ({ emoji: 50, sounds: 24, level: 0 }), // Server Blooming raises these (community.js)
 };
 const social = require('./social')(ctx2);
@@ -4456,6 +4564,7 @@ require('./secure')(ctx2);
 require('./zuno19')(ctx2);
 require('./profilemod')(ctx2);
 require('./employee')(ctx2);
+require('./security-personnel')(ctx2);
 require('./appeals')(ctx2);
 require('./chatthemes')(ctx2);
 require('./purge')(ctx2);
@@ -4488,6 +4597,11 @@ require('./zuno55')(ctx2);
 require('./zuno56')(ctx2);
 require('./zuno57')(ctx2);
 require('./zuno58')(ctx2);
+require('./zuno63')(ctx2);
+require('./zuno63').fixOfficial(ctx2); // one-time (data.officialFix1130)
+require('./zuno64')(ctx2);
+require('./zuno64').publish(ctx2); // one-time (data.siteUpdate64)
+require('./revert1130')(ctx2); // one-time clean-up after the 30 Nov attack (has a done-flag)
 
 // Zuno's big lookup tables (users, servers, sessions…) don't inherit JavaScript's built-in object,
 // so an id like "__proto__" or "constructor" finds nothing instead of something unexpected. Done in

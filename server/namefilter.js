@@ -29,7 +29,7 @@ const ANYWHERE = [
   // hate
   'hitler', 'nazi', 'kkk', 'swastika', 'heilhitler',
 ];
-const WHOLE_WORD = ['sex', 'cum', 'cock', 'dick', 'tits', 'rape', 'raping', 'anal', 'nude', 'fag', 'fags', 'nig', 'nigs', 'hoe', 'hoes', 'milf', 'pedo',
+const WHOLE_WORD = ['dis', 'disraid', 'raid', 'sex', 'cum', 'cock', 'dick', 'tits', 'rape', 'raping', 'anal', 'nude', 'fag', 'fags', 'nig', 'nigs', 'hoe', 'hoes', 'milf', 'pedo',
   'dyke', 'dykes', 'gook', 'gooks', 'paki', 'pakis', 'negro', 'negros', 'negroes', 'spaz', 'spastic', 'tard', 'tards', 'thot', 'thots',
   'horny', 'semen', 'boob', 'boobie', 'boobies', 'clit', 'twat', 'twats', 'pussies', 'cumming', 'dicks', 'cocks'];
 // Swear words that are fine in a status or bio but not in a username (badUsername only).

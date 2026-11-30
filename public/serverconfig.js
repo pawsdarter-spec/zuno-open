@@ -110,10 +110,8 @@ openServerMenu = function (anchor, sv = currentServer()) {
   }
   if (hasPerm(sv, 'manage_integrations')) items.push({ label: 'Add a Bot', icon: ico('🤖'), run: () => openServerSettings(sv, 'integrations') });
   items.push({ label: 'Copy Server ID', icon: ico('#️⃣'), run: () => copyText(sv.id, 'Server ID') });
-  if (!sv.official) {
-    items.push('sep');
-    items.push(owner ? { label: 'Delete Server', danger: true, run: () => deleteServer(sv) } : { label: 'Leave Server', danger: true, run: () => leaveServer(sv) });
-  }
+  items.push('sep');
+  items.push(owner ? { label: 'Delete Server', danger: true, run: () => deleteServer(sv) } : { label: 'Leave Server', danger: true, run: () => leaveServer(sv) });
   openMenu(anchor, items);
   if (anchor instanceof Element) $('.menu').style.minWidth = anchor.offsetWidth + 'px';
 };
@@ -599,7 +597,7 @@ function wireChEditor(body, sv) {
     const change = { name: f.name.value, categoryId: f.categoryId.value || null };
     if (ch.type === 'text') Object.assign(change, { topic: f.topic.value, slowmode: Number(f.slowmode.value), readOnly: f.readOnly.checked });
     else change.userLimit = Number(f.userLimit.value) || 0;
-    try { await api('PATCH', `/api/channels/${ch.id}`, change); toast('Channel saved'); document.activeElement?.blur(); }
+    try { await api('PATCH', `/api/channels/${ch.id}`, change); toast('Channel saved'); document.activeElement?.blur(); await refresh({ serverId: sv.id }); const fresh = svById(sv.id); if (fresh && svSettings?.id === fresh.id) { svSettings.openCh = ch.id; await ssChannels($('#ss-body'), fresh); } }
     catch (err) { toast(err.message, true); }
   });
 }

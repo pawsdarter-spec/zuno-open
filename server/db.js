@@ -191,8 +191,8 @@ async function writeJsonLater() {
 // chat): then only that is written, instead of checking everything. A full check still runs at
 // least every 15 seconds while anything is being touched, so nothing is ever missed for long.
 const SAVE_DELAY = 1000;
-const FULL_EVERY = 15000;
-const FULL_GAP = 3000;
+const FULL_EVERY = 60000;
+const FULL_GAP = 20000; // (0.63.1) a full check stops the server for ~0.5 s, so not every 3 s
 let timer = null;
 let fullWanted = false;
 let lastFull = 0;

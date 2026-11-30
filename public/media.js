@@ -266,12 +266,35 @@ function embedHtml(url) {
   }
   const e = embeds.get(url);
   if (!e) return '';
-  if (e.type === 'image') return `<div class="msg-media"><img class="att-img" src="${esc(e.image)}" alt="" loading="lazy" data-full="${esc(e.image)}" data-name="Image"></div>`;
+  if (e.type === 'image') return `<div class="msg-media link-media${e.gif ? ' is-gif' : ''}" data-link-src="${esc(url)}"><img class="att-img" src="${esc(e.image)}" alt="" loading="lazy" data-full="${esc(e.image)}" data-name="${e.gif ? 'GIF' : 'Image'}">${e.gif ? `<span class="gif-tag">GIF</span><button class="gif-fav link-gif-fav${isFavGif(url) ? ' on' : ''}" data-link-gif="${esc(url)}" title="Favorite this GIF">★</button>` : ''}</div>`;
   if (e.type === 'youtube') return `<div class="embed yt" style="--ec:${esc(e.color || '#ff0033')}"><div class="em-site">YouTube${e.description ? ` · ${esc(e.description)}` : ''}</div><a class="em-title" href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(e.title)}</a>
     <button class="yt-thumb" data-yt="${esc(e.videoId)}"><img src="${esc(e.image)}" alt="" loading="lazy"><span class="yt-play">${ICON.play}</span></button></div>`;
   return `<div class="embed${e.large && e.image ? ' large' : ''}" style="--ec:${esc(e.color || 'var(--brand)')}"><div class="em-text">${e.site ? `<div class="em-site">${esc(e.site)}</div>` : ''}<a class="em-title" href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(e.title)}</a>${e.description ? `<div class="em-desc">${esc(e.description)}</div>` : ''}</div>
     ${e.image ? `<img class="em-img" src="${esc(e.image)}" alt="" loading="lazy">` : ''}</div>`;
 }
+// A message that is only a picture/GIF link shows just the picture, not the link above it.
+function hideLinkOnlyText() {
+  for (const box of $$('#messages .link-media[data-link-src]')) {
+    const c = box.closest('.msg')?.querySelector('.content');
+    if (c && !c.classList.contains('link-only') && c.textContent.replace(/\(edited\)$/, '').trim() === box.dataset.linkSrc) c.classList.add('link-only');
+  }
+}
+const _renderMessagesLink = renderMessages;
+renderMessages = function (...a) { const r = _renderMessagesLink(...a); hideLinkOnlyText(); return r; };
+// Starring a GIF from another site saves a Zuno copy first, then favorites that.
+document.addEventListener('click', async e => {
+  const b = e.target.closest('[data-link-gif]');
+  if (!b) return;
+  e.preventDefault(); e.stopPropagation();
+  const src = b.dataset.linkGif;
+  try {
+    const fav = favGifs().find(f => f.from === src || f.url === src);
+    if (fav) { setFavGifs(favGifs().filter(f => f !== fav)); b.classList.remove('on'); return; }
+    const g = await api('POST', '/api/gifs/import', { url: src });
+    setFavGifs([{ url: g.url, preview: g.url, w: g.w, h: g.h, title: '', from: src }, ...favGifs()]);
+    b.classList.add('on'); toast('Added to your GIF favorites');
+  } catch (err) { toast(err.message, true); }
+}, true);
 document.addEventListener('click', e => {
   const t = e.target.closest('[data-yt]');
   if (!t) return;

@@ -108,7 +108,7 @@ module.exports = function features(z) {
     z.limit('email-change:' + me.id, 5, 864e5, "You've changed your email a lot today. Try again tomorrow.");
     if (!await z.checkPassword(String(body.password || ''), me.passwordHash)) fail(400, 'Your password is wrong.');
     const email = clean(body.email, 254).toLowerCase();
-    if (!z.EMAIL_RE.test(email)) fail(400, 'Please enter a valid email address.');
+    if (!z.allowedAccountEmail?.(email)) fail(400, 'Zuno accounts currently accept only @gmail.com and @proton.me email addresses.');
     { const why = await z.checkEmail?.(email); if (why) fail(400, why); } // (0.53.1) no throwaway emails
     if (users().some(u => u.email === email && u.id !== me.id) || hooks.emailTaken?.(email, me.id)) fail(409, 'Another account already uses that email.');
     const oldEmail = me.email;
@@ -355,13 +355,19 @@ module.exports = function features(z) {
 
   // ======================= server themes, nicknames, timeouts =======================
   const THEMES = ['lagoon', 'midnight', 'sunset', 'forest', 'sakura', 'ember', 'ocean', 'galaxy', 'mono', 'candy', 'dusk', 'matcha'];
+  const validHex = v => typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v);
   hooks.patchServer.push((sv, me, body) => {
     if ('theme' in body) { if (body.theme && !THEMES.includes(body.theme)) fail(400, 'Unknown theme.'); sv.theme = body.theme || null; }
+    // Server owners/managers can personalize the shared appearance. Backgrounds are HTTPS URLs
+    // (use a trusted image host); arbitrary CSS and data URLs are deliberately rejected.
+    if ('themeColors' in body) { const t = body.themeColors; if (t !== null && !(t && validHex(t.primary) && validHex(t.secondary) && validHex(t.accent))) fail(400, 'Choose valid hex colors for your server theme.'); sv.themeColors = t ? { primary: t.primary, secondary: t.secondary, accent: t.accent } : null; }
+    if ('themeGradient' in body) { const g = body.themeGradient; if (g !== null && !(g && validHex(g.from) && validHex(g.to) && ['to right','to bottom','135deg','45deg'].includes(g.direction || '135deg'))) fail(400, 'Invalid server gradient.'); sv.themeGradient = g ? { from: g.from, to: g.to, direction: g.direction || '135deg' } : null; }
+    if ('themeBackground' in body) { const u = body.themeBackground; if (u !== null && (typeof u !== 'string' || !/^https:\/\//i.test(u) || u.length > 1000)) fail(400, 'Server backgrounds must use a valid HTTPS image URL.'); sv.themeBackground = u || null; }
   });
   const ZBOTS_KEYS = { guardian: 1, greeter: 1, party: 1, levels: 1, reminders: 1, polls: 1, starboard: 1 };
   const timedOut = (sv, uid) => (sv.timeouts?.[uid] || 0) > Date.now();
   hooks.serverSummary.push(sv => ({
-    theme: sv.theme || null, nicks: sv.nicks || {},
+    theme: sv.theme || null, themeColors: sv.themeColors || null, themeGradient: sv.themeGradient || null, themeBackground: sv.themeBackground || null, nicks: sv.nicks || {},
     timeouts: Object.fromEntries(Object.entries(sv.timeouts || {}).filter(([, t]) => t > Date.now())),
     zunobots: Object.keys(ZBOTS).filter(k => sv.members.includes('zbot_' + k)),
   }));
@@ -390,7 +396,7 @@ module.exports = function features(z) {
     const uid = params.userId;
     if (!sv.members.includes(uid)) fail(404, "They aren't in this server.");
     if (!z.outranks(sv, me.id, uid)) fail(403, "You can't time out someone whose role is the same as or higher than yours.");
-    const mins = Math.max(0, Math.min(7 * 1440, Math.round(Number(body.minutes) || 0)));
+    const mins = Math.max(0, Math.min(30 * 1440, Math.round(Number(body.minutes) || 0)));
     sv.timeouts ||= {};
     if (mins) sv.timeouts[uid] = Date.now() + mins * 60e3; else delete sv.timeouts[uid];
     z.audit(sv, me, mins ? 'member_timeout' : 'member_untimeout', { type: 'member', id: uid, name: data.users[uid]?.displayName || '?' }, mins ? `${mins} min${body.reason ? ` · ${clean(body.reason, 150)}` : ''}` : '');

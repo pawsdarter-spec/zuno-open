@@ -35,11 +35,11 @@ const s3 = http.createServer((req, res) => {
 (async () => {
   await new Promise(r => s3.listen(0, r));
   const DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'zuno-cloud-')), PORT = 4391, B = `http://localhost:${PORT}`;
-  const srv = spawn(process.execPath, [path.join(__dirname, '..', 'server', 'index.js')], { env: { ...process.env, PORT, ZUNO_DATA_DIR: DIR,
+  const srv = spawn(process.execPath, [path.join(__dirname, '..', 'server', 'index.js')], { env: { ...process.env, PORT, ZUNO_DATA_DIR: DIR, ZUNO_TEST_ALLOW_BEARER: '1',
     S3_ENDPOINT: `http://localhost:${s3.address().port}`, S3_BUCKET: 'zuno', S3_ACCESS_KEY_ID: 'test', S3_SECRET_ACCESS_KEY: 'secret' } });
   await new Promise(r => srv.stdout.on('data', d => String(d).includes('running') && r()));
   try {
-    const { token } = await (await fetch(B + '/api/register', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: 'c@x.dev', username: 'cloudy', password: 'secret12' }) })).json();
+    const { token } = await (await fetch(B + '/api/register', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: 'cloudy@gmail.com', username: 'cloudy', password: 'secret12' }) })).json();
     const mp3 = Buffer.concat([Buffer.from('ID3'), Buffer.from('0123456789'.repeat(50))]);
     const up = await (await fetch(B + '/api/me/sound', { method: 'POST', headers: { Authorization: 'Bearer ' + token, 'X-File-Name': 'hi.mp3' }, body: mp3 })).json();
     const url = up.me.profileSound;

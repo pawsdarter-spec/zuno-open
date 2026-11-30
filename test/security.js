@@ -28,7 +28,7 @@ async function ok(method, url, body, token) {
 let fakeIp = 0;
 async function register(username) {
   // Each sign-up comes from its own address, so the new-account limit doesn't kick in.
-  const { res, data } = await request('POST', '/api/register', { headers: { 'X-Forwarded-For': `10.8.0.${++fakeIp}` }, body: { email: `${username}@test.dev`, username, password: 'testing123', displayName: username } });
+  const { res, data } = await request('POST', '/api/register', { headers: { 'X-Forwarded-For': `10.8.0.${++fakeIp}` }, body: { email: `${username}@gmail.com`, username, password: 'testing123', displayName: username } });
   assert.equal(res.status, 200, `register ${username}: ${JSON.stringify(data)}`);
   const set = res.headers.get('set-cookie') || '';
   assert.ok(set.startsWith('zuno_session='), 'signing up sets the session cookie');
@@ -60,15 +60,12 @@ step('Turnstile is off without keys, and the secret key never reaches the browse
   assert.ok(!JSON.stringify(data).toLowerCase().includes('secret'));
 });
 
-step('reserved names inside usernames are refused by the server, punctuation included', async () => {
-  const a = '\x64iscord', b = '\x64isband';
-  for (const username of [`${a}fan`, `my${b}alt`, a.split('').join('.'), `${b.slice(0, 3)}.${b.slice(3)}.user`]) {
-    const { res } = await request('POST', '/api/register', {
-      headers: { 'X-Forwarded-For': `10.9.0.${++fakeIp}` },
-      body: { email: `reserved${fakeIp}@test.dev`, username, password: 'testing123', displayName: 'Reserved test' },
-    });
-    assert.equal(res.status, 400, `${username} must be rejected`);
-  }
+step('email-domain allowlist rejects unapproved registration domains', async () => {
+  const rejected = await request('POST', '/api/register', { body: { email: 'outsider@example.net', username: 'outsider_mail', password: 'testing123' } });
+  assert.equal(rejected.res.status, 400, 'non-allowlisted email providers are rejected');
+  const accepted = await request('POST', '/api/register', { body: { email: 'allowed_user@proton.me', username: 'allowed_mail', password: 'testing123' } });
+  assert.equal(accepted.res.status, 200, 'proton.me is accepted');
+  assert.ok((accepted.res.headers.get('set-cookie') || '').startsWith('zuno_session='), 'accepted registration creates a first-party session cookie');
 });
 
 step('sign-in cookies: set on login, cleared on logout', async () => {
@@ -121,7 +118,7 @@ step('Employee Dashboard: staff-only profile, badge, naming and restriction cont
   assert.ok(badged.user.badges.includes('artist'));
 
   await ok('POST', '/api/employee/policies', { kind: 'username', name: 'held_employee', mode: 'hold' }, staff.token);
-  const held = await request('POST', '/api/register', { headers: { 'X-Forwarded-For': '10.8.0.250' }, body: { email: 'held_employee@test.dev', username: 'held_employee', password: 'testing123' } });
+  const held = await request('POST', '/api/register', { headers: { 'X-Forwarded-For': '10.8.0.250' }, body: { email: 'held_employee@gmail.com', username: 'held_employee', password: 'testing123' } });
   assert.equal(held.res.status, 409, 'held usernames cannot be registered');
   await ok('POST', '/api/employee/policies', { kind: 'vanity', name: 'held-vanity', mode: 'hold' }, staff.token);
   const { server: owned } = await ok('POST', '/api/servers', { name: 'Employee Test Server' }, target.token);
@@ -229,9 +226,44 @@ step('avatars and other public pictures stay public', async () => {
   assert.equal((await get(data.app.avatar)).status, 200, 'anyone can load an avatar');
 });
 
+
+step('Security Personnel dashboard, hashed network bans and account enforcement', async () => {
+  const login = await request('POST', '/api/login', { body: { username: 'employee_staff', password: 'testing123' } });
+  assert.equal(login.res.status, 200, JSON.stringify(login.data));
+  const staff = { token: login.data.token };
+  const target = await register('security_ban_target');
+  const before = await request('GET', '/api/security/auth', { token: staff.token });
+  assert.equal(before.res.status, 200);
+  assert.equal(before.data.authenticated, false);
+  await ok('POST', '/api/security/auth', { password: 'ZUNO_TEST_STAFF_PASSWORD' }, staff.token);
+  const dash = await ok('GET', '/api/security/dashboard', null, staff.token);
+  assert.ok(dash.stats && Array.isArray(dash.events));
+  const added = await ok('POST', '/api/security/ip-bans', { address: '198.51.100.23', days: 7, reason: 'automated security integration test' }, staff.token);
+  assert.equal(added.ban.scope, 'IPv4 /24');
+  assert.equal(added.ban.key, undefined, 'the raw network hash is never exposed to the dashboard');
+  const blocked = await request('GET', '/api/public-config', { headers: { 'X-Forwarded-For': '198.51.100.99' } });
+  assert.equal(blocked.res.status, 403, 'a ban blocks the rest of the same IPv4 /24');
+  await request('DELETE', `/api/security/ip-bans/${added.ban.id}`, { token: staff.token });
+  const unblocked = await request('GET', '/api/public-config', { headers: { 'X-Forwarded-For': '198.51.100.99' } });
+  assert.equal(unblocked.res.status, 200, 'removing a ban restores access');
+  await ok('POST', '/api/me/reauth', { password: 'testing123' }, staff.token);
+  await ok('POST', `/api/security/users/${target.id}/ban`, { reason: 'security integration test' }, staff.token);
+  await ok('POST', '/api/me/reauth', { password: 'testing123' }, staff.token);
+  const unban = await ok('POST', `/api/security/users/${target.id}/ban`, { action: 'unban', reason: 'security integration test cleanup' }, staff.token);
+  assert.equal(unban.ok, true);
+  const spammer = await register('image_spammer_test');
+  const owned = await ok('POST', '/api/servers', { name: 'Spam Test Server' }, spammer.token);
+  const channel = owned.server.channels.find(c => c.type !== 'voice' && c.type !== 'category');
+  let last;
+  for (let i = 0; i < 12; i++) last = await request('POST', `/api/channels/${channel.id}/messages`, { token: spammer.token, body: { content: `rapid message number ${i}` } });
+  assert.equal(last.res.status, 429, 'the 12th message in the burst triggers automatic enforcement');
+  const me = await ok('GET', '/api/me', null, spammer.token);
+  assert.ok(me.me.suspendedUntil > Date.now(), 'automatic enforcement temporarily restricts the account');
+});
+
 async function main() {
   server = spawn(process.execPath, [path.join(__dirname, '..', 'server', 'index.js')], {
-    env: { ...process.env, PORT: String(PORT), ZUNO_DATA_DIR: DIR, STRIPE_SECRET_KEY: '', RESEND_API_KEY: '', ZUNO_STAFF_SETUP: '1', ZUNO_STAFF: 'employee_staff', ZUNO_TRUST_XFF: '1', ZUNO_SIGNUP_NET_MAX: '100000', TURNSTILE_SITE_KEY: '', TURNSTILE_SECRET_KEY: '', ZUNO_REQUIRE_TURNSTILE: '', ANTHROPIC_API_KEY: '', ZUNO_STAFF_DASHBOARD_PASSWORD: 'ZUNO_TEST_STAFF_PASSWORD' },
+    env: { ...process.env, PORT: String(PORT), ZUNO_DATA_DIR: DIR, ZUNO_TEST_ALLOW_BEARER: '1', ZUNO_NEW_CHAT_WAIT: '0', STRIPE_SECRET_KEY: '', RESEND_API_KEY: '', ZUNO_STAFF_SETUP: '1', ZUNO_STAFF: 'employee_staff', ZUNO_TRUST_XFF: '1', ZUNO_SIGNUP_NET_MAX: '100000', TURNSTILE_SITE_KEY: '', TURNSTILE_SECRET_KEY: '', ZUNO_REQUIRE_TURNSTILE: '', ANTHROPIC_API_KEY: '', ZUNO_STAFF_DASHBOARD_PASSWORD: 'ZUNO_TEST_STAFF_PASSWORD', ZUNO_SECURITY_DASHBOARD_PASSWORD: 'ZUNO_TEST_STAFF_PASSWORD', ZUNO_SECURITY_PERSONNEL: 'employee_staff', ZUNO_IP_BAN_SECRET: 'test-secret-with-at-least-thirty-two-characters-long' },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   let output = '';

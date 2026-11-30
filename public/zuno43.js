@@ -320,15 +320,7 @@ renderConnections = async function (body, ...a) {
   let note = 'Zuno checks Spotify every 20 seconds while you are online.';
   if (last?.playing) note = `${uiIcon('headphones')} Now playing: <b>${esc(last.song || 'a song')}</b>`;
   else if (last && !last.error) note = 'Nothing is playing on Spotify right now.';
-  else if (last?.error) {
-    note = `${uiIcon('warning')} Spotify won't share your song: <b>${esc(last.error)}</b>.`;
-    if (/registered|developer|premium|403/i.test(`${last.error} ${last.status}`)) note += " Spotify only lets Zuno see songs when the Zuno Spotify app's owner has Spotify Premium and you're added under <b>User Management</b> in Spotify's developer dashboard. Until then, the Zuno PC app or a Last.fm connection shows your song instead.";
-    else if (last.status === 401) note += ' Try removing Spotify and connecting it again.';
-  }
-  if (window.zunoDesktop) {
-    const saw = desktopSaw43?.a?.list ? desktopSaw43.a.list.find(x => x.type === 'listening') : desktopSaw43?.a;
-    note += `<br>${uiIcon('monitor')} ${saw?.type === 'listening' ? `The Zuno app sees <b>${esc(saw.details || 'a song')}</b> and shows it for you (this works even while Spotify says no).` : desktopSaw43 ? "The Zuno app doesn't see Spotify playing right now. If it is playing, update the Zuno app (download it again from heyzuno.uk/download)." : 'The Zuno app checks what Spotify is playing every 20 to 45 seconds.'}`;
-  }
+  else if (last?.status === 401) note = 'Try removing Spotify and connecting it again.';
   row.insertAdjacentHTML('afterend', `<div class="sp43">
     <label class="setting-row"><div><div class="setting-title">Show what I'm listening to</div><div class="setting-desc">Your song shows on your profile, in member lists and in DMs.</div></div><input type="checkbox" class="switch" data-sp43 ${c.song !== false ? 'checked' : ''}></label>
     <div class="sp43-last muted small">${note}</div></div>`);

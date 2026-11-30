@@ -159,7 +159,7 @@ function topRole(uid, sv = (typeof currentServer === 'function' ? currentServer(
 }
 const roleColorFor = uid => topRole(uid)?.color || null;
 const roleIconHtml = r => (r.iconUrl ? `<img class="role-icon img" src="${esc(r.iconUrl)}" alt="" title="${esc(r.name)}">` : r.icon ? `<span class="role-icon" title="${esc(r.name)}">${esc(r.icon)}</span>` : '');
-const roleIconFor = uid => { const r = topRole(uid, undefined, r => r.icon || r.iconUrl); return r ? roleIconHtml(r) : ''; };
+const roleIconFor = uid => { const r = topRole(uid, undefined, r => !r.everyone && (r.icon || r.iconUrl)); return r ? roleIconHtml(r) : ''; };
 // A role's color as CSS: one color, or a gradient across the name.
 // Only real colors (#rrggbb) ever reach a style attribute.
 const safeColor = c => (typeof c === 'string' && /^#[0-9a-f]{3,8}$/i.test(c) ? c : null);

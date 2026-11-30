@@ -14,12 +14,16 @@ async function renderEmployeeDashboard(body) {
     });
     input.focus(); return;
   }
-  body.innerHTML = `<div class="emp-head"><div><h2>Employee Dashboard</h2><p class="muted">Manage accounts, profiles, badges and platform restrictions.</p></div><span class="emp-pill">STAFF ONLY · SIGNED IN</span></div>
+  body.innerHTML = `<div class="emp-head"><div><h2>Employee Dashboard</h2><p class="muted">Manage accounts, profiles, badges and platform restrictions.</p></div><span class="emp-pill">STAFF ONLY · SIGNED IN</span></div><p><a class="btn btn-grey btn-sm" href="/security-personnel.html" target="_blank" rel="noopener">Open Security Personnel Dashboard ↗</a></p>
     <section class="emp-panel"><h3>User management</h3><div class="emp-search"><input id="emp-search" class="qs-input" placeholder="Search by username, display name or user ID" autocomplete="off"><button class="btn btn-primary" id="emp-search-go">Search</button></div><div id="emp-results" class="emp-results"><p class="muted small">Search for a user to manage their account.</p></div></section>
+    <section class="emp-panel"><div class="emp-head"><h3>Recent enforcement activity</h3><button class="btn btn-grey btn-sm" id="emp-audit-refresh">Refresh log</button></div><div id="emp-audit"><p class="muted small">Loading recent staff actions…</p></div></section>
     <section class="emp-panel"><h3>Username & server vanity policies</h3><p class="muted small">Put names on hold to reserve them, or blacklist usernames so they cannot be claimed.</p>
       <div class="emp-policy-form"><select id="emp-policy-kind"><option value="username">Username</option><option value="vanity">Server vanity</option></select><input id="emp-policy-name" class="qs-input" placeholder="Username or vanity"><select id="emp-policy-mode"><option value="hold">Put on hold</option><option value="blacklist">Blacklist username</option></select><button class="btn btn-primary" id="emp-policy-add">Apply</button></div><div id="emp-policies" class="emp-policies"><p class="muted small">Loading policies…</p></div></section>
     <p class="muted small">Actions are logged. Account bans require password confirmation. Use these tools only for legitimate Zuno staff duties.</p>`;
   const search = $('#emp-search', body), results = $('#emp-results', body), policies = $('#emp-policies', body);
+  const refreshAudit = async () => { const box = $('#emp-audit', body); try { const d = await api('GET', '/api/mod/log'); box.innerHTML = d.log.length ? d.log.slice(0, 15).map(x => `<div class="emp-policy"><span><b>${esc(x.action)}</b><small>${esc(x.byUser?.username || x.by)} → ${esc(x.targetUser?.username || x.target || '—')} · ${new Date(x.at).toLocaleString()}</small></span><small>${esc(x.note || '')}</small></div>`).join('') : '<p class="muted small">No enforcement actions have been logged yet.</p>'; } catch (e) { box.innerHTML = `<p class="emp-error">${esc(e.message)}</p>`; } };
+  $('#emp-audit-refresh', body).addEventListener('click', refreshAudit);
+  refreshAudit();
   let selected = null, seq = 0;
   const runSearch = async () => {
     const q = search.value.trim();

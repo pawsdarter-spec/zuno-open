@@ -316,12 +316,10 @@ function openServerMenu(anchor) {
     items.push({ label: 'Server Settings', icon: ICON.gear, run: () => openServerSettings(sv) });
     items.push({ label: 'Create Channel', icon: ICON.plus, run: () => openCreateChannel(sv, 'text') });
   }
-  if (!sv.official) { // everyone stays in Zuno Official
-    items.push('sep');
-    items.push(isOwner(sv)
-      ? { label: 'Delete Server', danger: true, run: () => deleteServer(sv) }
-      : { label: 'Leave Server', danger: true, run: () => leaveServer(sv) });
-  }
+  items.push('sep');
+  items.push(isOwner(sv)
+    ? { label: 'Delete Server', danger: true, run: () => deleteServer(sv) }
+    : { label: 'Leave Server', danger: true, run: () => leaveServer(sv) });
   openMenu(anchor, items);
   $('.menu').style.minWidth = anchor.offsetWidth + 'px';
 }
@@ -506,7 +504,7 @@ function openServerSettings(sv) {
 }
 
 function leaveServer(sv) {
-  confirmDialog(`Leave ${sv.name}`, `Are you sure you want to leave ${sv.name}? You won't be able to rejoin unless you get a new invite.`, 'Leave Server', async () => {
+  confirmDialog(`Leave ${sv.name}`, sv.official ? `Are you sure you want to leave ${sv.name}? You can join it again any time from Discover.` : `Are you sure you want to leave ${sv.name}? You won't be able to rejoin unless you get a new invite.`, 'Leave Server', async () => {
     try { await api('POST', `/api/servers/${sv.id}/leave`); state.servers = state.servers.filter(s => s.id !== sv.id); delete state.serverMembers?.[sv.id]; showFriends('online'); renderRail(); toast(`You left ${sv.name}.`); } catch (e) { toast(e.message, true); }
   });
 }

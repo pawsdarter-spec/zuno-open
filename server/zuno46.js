@@ -446,6 +446,7 @@ module.exports = function (z) {
       const { who, word, rest } = splitTarget(sv, args);
       const why = gate(sv, me, 'moderate_members', who, word);
       if (why) return no(why);
+      z.modGuard?.(me, 'timeout', sv);
       if (name === 'untimeout') { timeoutUser(sv, me, who, 0); say(`⏳ **${who.displayName}** can talk again.`); modLog(sv, `⏳ ${mention(me)} removed ${who.displayName}'s timeout.`); return true; }
       const [d, ...r] = rest.split(/\s+/);
       const ms = parseDur(d) || 10 * 60e3, reason = (parseDur(d) ? r.join(' ') : rest).trim();
@@ -460,6 +461,7 @@ module.exports = function (z) {
       const why = gate(sv, me, name === 'kick' ? 'kick_members' : 'ban_members', who, word);
       if (why) return no(why);
       if (sv.official) return no('use the staff tools in Zuno Official');
+      z.modGuard?.(me, 'remove', sv); // (0.63) mass-moderation limits
       (name === 'kick' ? kickUser : banUser)(sv, me, who, rest);
       say(`${name === 'kick' ? '👢' : '🔨'} **${who.displayName}** was ${name === 'kick' ? 'kicked' : 'banned'}${rest ? `: ${rest.slice(0, 200)}` : '.'}`);
       modLog(sv, `${name === 'kick' ? '👢' : '🔨'} ${mention(me)} ${name === 'kick' ? 'kicked' : 'banned'} **${who.displayName}** (@${who.username})${rest ? `: ${rest.slice(0, 200)}` : ''}`);
@@ -480,6 +482,7 @@ module.exports = function (z) {
     if (name === 'purge') {
       if (!z.can(sv, me.id, 'manage_messages')) return no('you need the **Manage Messages** permission for that');
       if (!z.can(sv, WID, 'manage_messages')) return no("I don't have the **Manage Messages** permission");
+      z.modGuard?.(me, 'purge', sv);
       const words = String(args || '').trim().split(/\s+/).filter(Boolean);
       const count = num(words.find(w => /^\d+$/.test(w)), 1, 100, 0);
       const target = words.find(w => !/^\d+$/.test(w));

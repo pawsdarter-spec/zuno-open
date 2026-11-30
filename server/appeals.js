@@ -18,7 +18,7 @@ module.exports = function appeals(z) {
     if (text.length < 20) fail(400, 'Tell the Zuno team a bit more (at least 20 characters).');
     b.appeal = { text, at: Date.now(), status: 'pending' };
     save(); tellStaff();
-    const f = Object.values(data.users).find(u => u.username === require('./config').FOUNDER && !u.bot);
+    const f = Object.values(data.users).find(u => z.isFounder?.(u.id) && !u.bot);
     if (f) z.notify?.(f.id, { type: 'staff', from: me.id, title: 'New ban appeal', text: `${b.snapshot?.displayName || me.displayName} appealed their ban.` });
     return { me: privateMe(me) };
   });
